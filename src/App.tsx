@@ -1,0 +1,128 @@
+import { useEffect, useState } from 'react';
+import { CheckCircle2, Info, AlertTriangle, X } from 'lucide-react';
+import { voiceEngine } from './audio/voiceEngine';
+import { PlannerDrawer } from './components/planner/PlannerDrawer';
+import { SpatialRoom } from './components/room/SpatialRoom';
+import { CosmeticsModal } from './components/ui/CosmeticsModal';
+import { ProfileModal } from './components/ui/ProfileModal';
+import { TopBar } from './components/ui/TopBar';
+import { ChatDrawer } from './components/voice/ChatDrawer';
+import { VoiceBar } from './components/voice/VoiceBar';
+import { useRoomStore } from './store/roomStore';
+import { realtimeManager } from './store/realtime/manager';
+
+function detectMobileDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  const mobileUA =
+    /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(ua);
+  const narrowTouch =
+    typeof window !== 'undefined' &&
+    window.innerWidth <= 768 &&
+    window.matchMedia('(pointer: coarse)').matches;
+  return mobileUA || narrowTouch;
+}
+
+export default function App() {
+  const [isMobile, setIsMobile] = useState<boolean>(() => detectMobileDevice());
+  const toasts = useRoomStore((s) => s.toasts);
+
+  useEffect(() => {
+    const onResize = () => setIsMobile(detectMobileDevice());
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  useEffect(() => {
+    if (isMobile) return undefined;
+
+    useRoomStore.getState().connectRealtime(false);
+    voiceEngine.init();
+
+    const handleLeave = () => {
+      useRoomStore.getState().announceLeave();
+    };
+    window.addEventListener('beforeunload', handleLeave);
+    window.addEventListener('pagehide', handleLeave);
+
+    return () => {
+      window.removeEventListener('beforeunload', handleLeave);
+      window.removeEventListener('pagehide', handleLeave);
+      handleLeave();
+      voiceEngine.dispose();
+      realtimeManager.stop();
+    };
+  }, [isMobile]);
+
+  // Show ONLY the incompatibility notice on mobile — nothing else rendered
+  if (isMobile) {
+    return (
+      <div className="flex h-screen w-screen items-center justify-center bg-[#232631] p-6 text-center text-slate-100">
+        <p className="max-w-xs text-sm font-medium text-slate-200">
+          This app is not compatible for this device. Please open it on a desktop or laptop.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#282b36] text-slate-100">
+      <TopBar />
+
+      {/* Main Workspace: 3D Room Centerpiece + Collapsible Chat Drawer */}
+      <main className="relative flex min-h-0 flex-1 overflow-hidden">
+        <div className="relative min-w-0 flex-1">
+          <SpatialRoom />
+          <VoiceBar />
+        </div>
+
+        {/* Collapsible Right-Side Chat Drawer */}
+        <div className="pointer-events-none absolute inset-y-0 right-0 z-30 flex sm:pointer-events-auto sm:static">
+          <div className="pointer-events-auto h-full">
+            <ChatDrawer />
+          </div>
+        </div>
+      </main>
+
+      {/* Live Startup Planner Workspace (opens from whiteboard or top bar) */}
+      <PlannerDrawer />
+
+      {/* Initial Join Modal (before joining only) */}
+      <ProfileModal />
+
+      {/* Mid-Meeting Cosmetics Only Modal */}
+      <CosmeticsModal />
+
+      {/* Non-blocking Toast Notifications */}
+      <div className="pointer-events-none fixed top-16 left-1/2 z-50 flex -translate-x-1/2 flex-col items-center gap-2">
+        {toasts.map((t) => (
+          <div
+            key={t.id}
+            className={`animate-float-in pointer-events-auto flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-semibold shadow-2xl backdrop-blur-xl ${
+              t.tone === 'success'
+                ? 'border-emerald-400/40 bg-[#1d2b2b]/95 text-emerald-100'
+                : t.tone === 'warning'
+                ? 'border-amber-400/40 bg-[#2d261e]/95 text-amber-100'
+                : 'border-sky-400/35 bg-[#202636]/95 text-sky-100'
+            }`}
+          >
+            {t.tone === 'success' ? (
+              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-300" />
+            ) : t.tone === 'warning' ? (
+              <AlertTriangle className="h-3.5 w-3.5 text-amber-300" />
+            ) : (
+              <Info className="h-3.5 w-3.5 text-sky-300" />
+            )}
+            <span>{t.text}</span>
+            <button
+              onClick={() => useRoomStore.getState().dismissToast(t.id)}
+              className="rounded-full p-0.5 text-white/50 hover:text-white"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}

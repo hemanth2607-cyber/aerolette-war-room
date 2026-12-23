@@ -1,0 +1,166 @@
+import { useState } from 'react';
+import {
+  ClipboardList,
+  MessageSquare,
+  Rocket,
+  Server,
+  Users,
+  Wifi,
+} from 'lucide-react';
+import { usePlannerStore } from '../../store/plannerStore';
+import { useRoomStore } from '../../store/roomStore';
+import { realtimeManager } from '../../store/realtime/manager';
+
+export function TopBar() {
+  const [showSyncPopover, setShowSyncPopover] = useState(false);
+
+  const members = useRoomStore((s) => s.members);
+  const selfId = useRoomStore((s) => s.selfId);
+  const syncMode = useRoomStore((s) => s.syncMode);
+  const syncDetail = useRoomStore((s) => s.syncDetail);
+  const isChatOpen = useRoomStore((s) => s.isChatOpen);
+  const isPlannerOpen = useRoomStore((s) => s.isPlannerOpen);
+  const agenda = usePlannerStore((s) => s.planner.agenda);
+
+  const self = members.find((m) => m.id === selfId);
+
+  return (
+    <header className="relative z-40 flex h-13 shrink-0 items-center justify-between gap-3 border-b border-white/10 bg-[#202431]/95 px-3 backdrop-blur-xl sm:px-4">
+      {/* Brand */}
+      <div className="flex min-w-0 items-center gap-2.5">
+        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-sky-400 via-blue-500 to-indigo-500 shadow-lg shadow-sky-500/20">
+          <Rocket className="h-4 w-4 text-white" />
+        </div>
+        <div className="min-w-0 leading-tight">
+          <h1 className="font-display truncate text-sm font-semibold tracking-wide text-white">
+            Aerolette War Room
+          </h1>
+          <p className="hidden truncate text-[10px] text-slate-400 sm:block">
+            Aerolette Groups • Spatial HQ
+          </p>
+        </div>
+      </div>
+
+      {/* Live Agenda Pill (opens planner) */}
+      <button
+        onClick={() => useRoomStore.getState().setPlannerOpen(true, 'roadmap')}
+        title="Click to edit active meeting agenda & roadmap"
+        className="hidden max-w-md min-w-0 items-center gap-2 rounded-full border border-white/10 bg-white/[0.06] px-3 py-1.5 text-left text-xs text-slate-200 transition hover:border-sky-400/40 hover:bg-white/[0.1] lg:flex"
+      >
+        <span className="shrink-0 rounded-full bg-sky-400/20 px-2 py-0.5 text-[10px] font-bold text-sky-300">
+          AGENDA
+        </span>
+        <span className="truncate">{agenda}</span>
+      </button>
+
+      {/* Right controls */}
+      <div className="flex items-center gap-1.5">
+        {/* Sync Status Button */}
+        <div className="relative">
+          <button
+            onClick={() => setShowSyncPopover((v) => !v)}
+            className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-[11px] font-semibold transition ${
+              syncMode === 'socket'
+                ? 'border-emerald-400/35 bg-emerald-400/15 text-emerald-200'
+                : 'border-white/10 bg-white/6 text-slate-300 hover:bg-white/12'
+            }`}
+          >
+            {syncMode === 'socket' ? (
+              <Server className="h-3.5 w-3.5 text-emerald-300" />
+            ) : (
+              <Wifi className="h-3.5 w-3.5 text-sky-300" />
+            )}
+            <span className="hidden sm:inline">
+              {syncMode === 'socket' ? 'Live Server' : 'Local Sync'}
+            </span>
+          </button>
+
+          {showSyncPopover && (
+            <div className="animate-float-in absolute top-11 right-0 z-50 w-72 rounded-2xl border border-white/15 bg-[#232735]/98 p-3.5 shadow-2xl">
+              <p className="text-xs font-semibold text-white">Realtime Sync Adapter</p>
+              <p className="mt-1 text-[11px] text-slate-400">{syncDetail}</p>
+              <p className="mt-2 rounded-lg bg-black/25 px-2.5 py-1.5 font-mono text-[10px] text-slate-300">
+                Server: {realtimeManager.getServerUrl()}
+              </p>
+              <div className="mt-3 flex gap-2">
+                <button
+                  onClick={() => {
+                    useRoomStore.getState().connectRealtime(true);
+                    setShowSyncPopover(false);
+                  }}
+                  className="flex-1 rounded-xl bg-sky-400 py-1.5 text-[11px] font-bold text-slate-950 hover:bg-sky-300"
+                >
+                  Try Socket.io
+                </button>
+                <button
+                  onClick={() => {
+                    useRoomStore.getState().switchToLocalSync();
+                    setShowSyncPopover(false);
+                  }}
+                  className="flex-1 rounded-xl border border-white/15 bg-white/5 py-1.5 text-[11px] font-semibold text-slate-200 hover:bg-white/10"
+                >
+                  Local Only
+                </button>
+              </div>
+              <p className="mt-2 text-[10px] text-slate-500">
+                Run <span className="font-mono text-slate-300">npm run server</span> for
+                cross-device multiplayer &amp; WebRTC signaling.
+              </p>
+            </div>
+          )}
+        </div>
+
+        {/* Presence Count */}
+        <div className="hidden items-center gap-1 rounded-full border border-white/10 bg-white/5 px-2.5 py-1.5 text-[11px] font-medium text-slate-300 md:flex">
+          <Users className="h-3.5 w-3.5 text-slate-400" />
+          <span>{members.length}</span>
+        </div>
+
+        {/* Planner Drawer Toggle */}
+        <button
+          onClick={() => useRoomStore.getState().setPlannerOpen(!isPlannerOpen)}
+          className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition ${
+            isPlannerOpen
+              ? 'bg-sky-400 text-slate-950'
+              : 'border border-white/10 bg-white/8 text-slate-100 hover:bg-white/15'
+          }`}
+        >
+          <ClipboardList className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">Planner</span>
+        </button>
+
+        {/* Chat Drawer Toggle */}
+        <button
+          onClick={() => useRoomStore.getState().setChatOpen(!isChatOpen)}
+          className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition ${
+            isChatOpen
+              ? 'bg-white/18 text-white ring-1 ring-white/25'
+              : 'border border-white/10 bg-white/8 text-slate-100 hover:bg-white/15'
+          }`}
+        >
+          <MessageSquare className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">Chat</span>
+        </button>
+
+        {/* Cosmetics Button (only cosmetics are editable during a live meeting) */}
+        {self && (
+          <button
+            onClick={() => useRoomStore.getState().setCosmeticsModalOpen(true)}
+            title="Customize cosmetics (dress, hair, hairband, badge, glasses)"
+            className="flex items-center gap-1.5 rounded-full border border-white/15 bg-white/6 p-0.5 pr-2.5 transition hover:border-sky-300/60"
+          >
+            <span
+              className="flex h-7 w-7 items-center justify-center rounded-full text-[11px] font-bold text-slate-950"
+              style={{ backgroundColor: self.avatarColor }}
+            >
+              {self.name.slice(0, 1).toUpperCase()}
+            </span>
+            <span className="hidden max-w-[90px] truncate text-[11px] font-semibold text-white md:inline">
+              {self.name}
+            </span>
+          </button>
+        )}
+      </div>
+    </header>
+  );
+}

@@ -1,0 +1,65 @@
+import { io, type Socket } from 'socket.io-client';
+import type { RealtimeEvent, SyncMode } from '../../types';
+import type { RealtimeAdapter } from './types';
+
+export class SocketIoAdapter implements RealtimeAdapter {
+  readonly mode: SyncMode = 'socket';
+  private socket: Socket | null = null;
+  private roomId = '';
+  private url: string;
+
+  constructor(url: string) {
+    this.url = url;
+  }
+
+  connect(
+    roomId: string,
+    onEvent: (event: RealtimeEvent) => void,
+    onStatus?: (mode: SyncMode, detail?: string) => void,
+    onConnectError?: () => void
+  ): void {
+    this.disconnect();
+    this.roomId = roomId;
+    onStatus?.('connecting', 'Connecting to sync server…');
+
+    const socket = io(this.url, {
+      transports: ['websocket', 'polling'],
+      reconnectionAttempts: 2,
+      timeout: 1800,
+      autoConnect: true,
+    });
+
+    this.socket = socket;
+
+    socket.on('connect', () => {
+      socket.emit('room:join', { roomId });
+      onStatus?.('socket', `Live Server (${this.url})`);
+    });
+
+    socket.on('room:event', (event: RealtimeEvent) => {
+      onEvent(event);
+    });
+
+    socket.on('connect_error', () => {
+      onConnectError?.();
+    });
+
+    socket.on('disconnect', () => {
+      onStatus?.('local', 'Disconnected — local fallback');
+    });
+  }
+
+  send(event: RealtimeEvent): void {
+    if (this.socket?.connected) {
+      this.socket.emit('room:event', { roomId: this.roomId, event });
+    }
+  }
+
+  disconnect(): void {
+    if (this.socket) {
+      this.socket.removeAllListeners();
+      this.socket.disconnect();
+      this.socket = null;
+    }
+  }
+}

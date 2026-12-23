@@ -1,0 +1,1100 @@
+import { create } from 'zustand';
+import {
+  AVATAR_COLOR_OPTIONS,
+  CHAIR_SLOTS,
+  ROOM_ID,
+  STAGE_POSITION,
+  STAGE_ROTATION,
+  createSeedMessages,
+} from '../data/seed';
+import { resolveRoomCollisions } from '../utils/collision';
+import { soundboard } from '../audio/soundboard';
+import type {
+  AvatarCosmetics,
+  AvatarStyle,
+  ChatMessage,
+  DecisionEntry,
+  MicPermissionState,
+  RealtimeEvent,
+  RoomMember,
+  SoundEffectId,
+  SyncMode,
+  Vec2,
+  VoiceMode,
+} from '../types';
+import { createId } from '../utils/id';
+import { usePlannerStore } from './plannerStore';
+import { realtimeManager } from './realtime/manager';
+
+const CHAT_STORAGE_KEY = 'awr:chat:v2';
+const PROFILE_STORAGE_KEY = 'awr:profile:v1';
+const NAMETAGS_STORAGE_KEY = 'awr:nametags:v1';
+
+export interface UserProfileChoice {
+  id: string;
+  name: string;
+  role: string;
+  division?: string;
+  avatarColor: string;
+  accentColor: string;
+  avatarStyle: AvatarStyle;
+  cosmetics?: AvatarCosmetics;
+  preferredChairId?: string;
+}
+
+const DEFAULT_COSMETICS: AvatarCosmetics = {
+  hairStyle: 'short',
+  hairColor: 'dark',
+  headwear: 'none',
+  outfit: 'hoodie',
+  badge: 'none',
+  glasses: false,
+};
+
+export interface ToastItem {
+  id: string;
+  text: string;
+  tone: 'info' | 'success' | 'warning';
+}
+
+function loadChatMessages(): ChatMessage[] {
+  try {
+    const raw = localStorage.getItem(CHAT_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as ChatMessage[];
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  return createSeedMessages();
+}
+
+function loadShowNametags(): boolean {
+  try {
+    const raw = localStorage.getItem(NAMETAGS_STORAGE_KEY);
+    if (raw === 'false') return false;
+  } catch {
+    // ignore
+  }
+  return true;
+}
+
+function persistChatMessages(messages: ChatMessage[]): void {
+  try {
+    localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(messages.slice(-120)));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadSavedProfile(): UserProfileChoice | null {
+  try {
+    const raw = localStorage.getItem(PROFILE_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as UserProfileChoice;
+      if (parsed?.id && parsed?.name) return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+function saveProfile(profile: UserProfileChoice): void {
+  try {
+    localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(profile));
+  } catch {
+    // ignore
+  }
+}
+
+
+
+interface RoomStoreState {
+  roomId: string;
+  hasJoined: boolean;
+  selfId: string;
+  members: RoomMember[];
+  messages: ChatMessage[];
+  activeSpeakerId: string | null;
+  typingUsers: Record<string, { name: string; until: number }>;
+  syncMode: SyncMode;
+  syncDetail: string;
+
+  // Voice UI state (engine lives in src/audio/voiceEngine.ts)
+  voiceMode: VoiceMode;
+  pushToTalk: boolean;
+  pttActive: boolean;
+  micPermission: MicPermissionState;
+  micError: string | null;
+
+  // Active drawer / UI state
+  isChatOpen: boolean;
+  isPlannerOpen: boolean;
+  plannerTab: 'roadmap' | 'pipeline' | 'tasks';
+  isProfileModalOpen: boolean;
+  isCosmeticsModalOpen: boolean;
+  showNametags: boolean;
+  toasts: ToastItem[];
+
+  // Actions
+  joinAsProfile: (profile: UserProfileChoice) => void;
+  announceLeave: () => void;
+  updateSelfCosmetics: (patch: Partial<AvatarCosmetics>) => void;
+  setChatOpen: (open: boolean) => void;
+  setPlannerOpen: (open: boolean, tab?: 'roadmap' | 'pipeline' | 'tasks') => void;
+  setPlannerTab: (tab: 'roadmap' | 'pipeline' | 'tasks') => void;
+  setProfileModalOpen: (open: boolean) => void;
+  setCosmeticsModalOpen: (open: boolean) => void;
+  toggleNametags: () => void;
+  playSoundEffect: (sfx: SoundEffectId) => void;
+  pushToast: (text: string, tone?: 'info' | 'success' | 'warning') => void;
+  dismissToast: (id: string) => void;
+
+  // Spatial movement
+  sitInChair: (chairId: string) => void;
+  walkToPoint: (point: Vec2) => void;
+  nudgeSelf: (dx: number, dz: number) => void;
+  takeStage: (memberId?: string) => void;
+  returnToSeat: (memberId?: string) => void;
+  toggleRaiseHand: () => void;
+  lowerHandFor: (memberId: string) => void;
+  callNextInQueue: () => void;
+
+  // Voice toggles
+  setVoiceMode: (mode: VoiceMode) => void;
+  setPushToTalk: (enabled: boolean) => void;
+  setPttActive: (active: boolean) => void;
+  setMicPermission: (perm: MicPermissionState, error?: string | null) => void;
+  toggleMute: () => void;
+  setSelfMuted: (muted: boolean) => void;
+  toggleDeafen: () => void;
+  setMemberAudioLevel: (id: string, level: number, isSpeaking: boolean) => void;
+
+  // Chat
+  sendChatMessage: (text: string) => void;
+  addSystemNote: (text: string) => void;
+  toggleReaction: (messageId: string, emoji: string) => void;
+  pinMessageAsDecision: (messageId: string) => void;
+  broadcastTyping: (isTyping: boolean) => void;
+
+  // Sync control
+  connectRealtime: (tryServer?: boolean) => void;
+  switchToLocalSync: () => void;
+  handleRealtimeEvent: (event: RealtimeEvent) => void;
+  simulatePeerPulse: (memberId: string) => void;
+  setSimulatedRosterVisible: (visible: boolean) => void;
+}
+
+export const useRoomStore = create<RoomStoreState>((set, get) => {
+  const pushSystemMessageLocal = (text: string, broadcast = false) => {
+    const msg: ChatMessage = {
+      id: createId('sys'),
+      senderId: 'system',
+      senderName: 'System',
+      senderRole: 'War Room',
+      senderColor: '#65b5ff',
+      text,
+      timestamp: Date.now(),
+      kind: 'system',
+      reactions: [],
+    };
+    const next = [...get().messages, msg].slice(-120);
+    persistChatMessages(next);
+    set({ messages: next });
+    if (broadcast) {
+      realtimeManager.send({ type: 'chat:add', message: msg });
+    }
+  };
+
+  return {
+    roomId: ROOM_ID,
+    hasJoined: false,
+    selfId: '',
+    members: [],
+    messages: loadChatMessages(),
+    activeSpeakerId: null,
+    typingUsers: {},
+    syncMode: 'local',
+    syncDetail: 'Local + Multi-Tab Sync',
+
+    voiceMode: 'chat-only',
+    pushToTalk: false,
+    pttActive: false,
+    micPermission: 'unknown',
+    micError: null,
+
+    isChatOpen: true,
+    isPlannerOpen: false,
+    plannerTab: 'roadmap',
+    isProfileModalOpen: true,
+    isCosmeticsModalOpen: false,
+    showNametags: loadShowNametags(),
+    toasts: [],
+
+    joinAsProfile: (profile) => {
+      saveProfile(profile);
+      const prevSelfId = get().selfId;
+      const existingNonSelf = get().members.filter(
+        (m) => m.id !== prevSelfId && m.id !== profile.id && !m.isSimulated
+      );
+
+      // Strictly pick an EMPTY seat only
+      const preferred = profile.preferredChairId
+        ? CHAIR_SLOTS.find((c) => c.id === profile.preferredChairId)
+        : undefined;
+      const takenChairIds = new Set(existingNonSelf.map((m) => m.chairId).filter(Boolean));
+      const seat =
+        (preferred && !takenChairIds.has(preferred.id) ? preferred : undefined) ??
+        CHAIR_SLOTS.find((c) => !takenChairIds.has(c.id));
+
+      // Enforce 1 unique color per connected person
+      const takenColors = new Set(
+        existingNonSelf.map((m) => m.avatarColor.toLowerCase())
+      );
+      const freeColorOpt =
+        !takenColors.has(profile.avatarColor.toLowerCase())
+          ? { color: profile.avatarColor, accent: profile.accentColor }
+          : AVATAR_COLOR_OPTIONS.find((c) => !takenColors.has(c.color.toLowerCase())) ??
+            AVATAR_COLOR_OPTIONS[0];
+
+      const startPos = seat ? { ...seat.position } : { x: 0.4, z: 4.9 };
+      const startRot = seat ? seat.rotation : Math.PI;
+
+      const selfMember: RoomMember = {
+        id: profile.id,
+        name: profile.name,
+        role: profile.role,
+        division: profile.division,
+        avatarColor: freeColorOpt.color,
+        accentColor: freeColorOpt.accent,
+        avatarStyle: profile.avatarStyle,
+        cosmetics: { ...DEFAULT_COSMETICS, ...(profile.cosmetics ?? {}) },
+        position: startPos,
+        targetPosition: startPos,
+        rotation: startRot,
+        chairId: seat ? seat.id : null,
+        onStage: false,
+        isMuted: true,
+        isDeafened: false,
+        isSpeaking: false,
+        audioLevel: 0,
+        handRaisedAt: null,
+        isOnline: true,
+        isSelf: true,
+        lastSeen: Date.now(),
+      };
+
+      // Only real connected peers appear in the room — no fake pre-seeded bots
+      const nextMembers = [selfMember, ...existingNonSelf];
+      set({
+        hasJoined: true,
+        selfId: profile.id,
+        members: nextMembers,
+        isProfileModalOpen: false,
+      });
+
+      // Broadcast join & request latest snapshot from any other open tab/client
+      if (prevSelfId && prevSelfId !== profile.id) {
+        realtimeManager.send({ type: 'member:remove', id: prevSelfId });
+      }
+      realtimeManager.send({
+        type: 'member:upsert',
+        member: { ...selfMember, isSelf: false, isSimulated: false },
+      });
+      realtimeManager.send({ type: 'state:request', fromId: profile.id });
+
+      pushSystemMessageLocal(
+        `${profile.name} (${profile.role}) joined the War Room.`,
+        true
+      );
+      get().pushToast(`Joined as ${profile.name}`, 'success');
+    },
+
+    announceLeave: () => {
+      const { selfId } = get();
+      if (!selfId) return;
+      realtimeManager.send({ type: 'member:remove', id: selfId });
+    },
+
+    updateSelfCosmetics: (patch) => {
+      const { selfId, members } = get();
+      const self = members.find((m) => m.id === selfId);
+      if (!self) return;
+      const nextCosmetics: AvatarCosmetics = {
+        ...DEFAULT_COSMETICS,
+        ...(self.cosmetics ?? {}),
+        ...patch,
+      };
+      set({
+        members: members.map((m) =>
+          m.id === selfId ? { ...m, cosmetics: nextCosmetics } : m
+        ),
+      });
+      realtimeManager.send({
+        type: 'member:patch',
+        id: selfId,
+        patch: { cosmetics: nextCosmetics },
+      });
+    },
+
+    setChatOpen: (open) => set({ isChatOpen: open }),
+    setPlannerOpen: (open, tab) =>
+      set((s) => ({
+        isPlannerOpen: open,
+        plannerTab: tab ?? s.plannerTab,
+      })),
+    setPlannerTab: (tab) => set({ plannerTab: tab }),
+    setProfileModalOpen: (open) => {
+      // During an active meeting, only cosmetics can be changed
+      if (open && get().hasJoined) {
+        set({ isCosmeticsModalOpen: true });
+        return;
+      }
+      set({ isProfileModalOpen: open });
+    },
+    setCosmeticsModalOpen: (open) => set({ isCosmeticsModalOpen: open }),
+
+    toggleNametags: () => {
+      const next = !get().showNametags;
+      try {
+        localStorage.setItem(NAMETAGS_STORAGE_KEY, String(next));
+      } catch {
+        // ignore
+      }
+      set({ showNametags: next });
+    },
+
+    playSoundEffect: (sfx) => {
+      const self = get().members.find((m) => m.id === get().selfId);
+      const byName = self?.name ?? 'Someone';
+      if (!self?.isDeafened) {
+        soundboard.play(sfx);
+      }
+      realtimeManager.send({ type: 'sfx:play', sfx, byName });
+    },
+
+    pushToast: (text, tone = 'info') => {
+      const id = createId('toast');
+      set((s) => ({ toasts: [...s.toasts.slice(-3), { id, text, tone }] }));
+      window.setTimeout(() => {
+        set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
+      }, 3400);
+    },
+
+    dismissToast: (id) =>
+      set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
+
+    sitInChair: (chairId) => {
+      const chair = CHAIR_SLOTS.find((c) => c.id === chairId);
+      const { selfId, members, activeSpeakerId } = get();
+      if (!chair || !selfId) return;
+
+      const occupant = members.find(
+        (m) => m.chairId === chairId && m.id !== selfId && !m.onStage && m.isOnline
+      );
+      if (occupant) {
+        get().pushToast(`${occupant.name} is already sitting there. Choose an empty seat.`, 'warning');
+        return;
+      }
+
+      const nextMembers = members.map((m) => {
+        if (m.id === selfId) {
+          return {
+            ...m,
+            position: { ...chair.position },
+            targetPosition: { ...chair.position },
+            rotation: chair.rotation,
+            chairId: chair.id,
+            onStage: false,
+            lastSeen: Date.now(),
+          };
+        }
+        return m;
+      });
+
+      const nextSpeaker = activeSpeakerId === selfId ? null : activeSpeakerId;
+      set({ members: nextMembers, activeSpeakerId: nextSpeaker });
+      realtimeManager.send({
+        type: 'member:patch',
+        id: selfId,
+        patch: {
+          targetPosition: chair.position,
+          rotation: chair.rotation,
+          chairId: chair.id,
+          onStage: false,
+        },
+      });
+      if (activeSpeakerId === selfId) {
+        realtimeManager.send({ type: 'stage:set', memberId: null });
+      }
+    },
+
+    walkToPoint: (point) => {
+      const { selfId, members, activeSpeakerId } = get();
+      if (!selfId) return;
+      const self = members.find((m) => m.id === selfId);
+      if (!self) return;
+      const clamped = resolveRoomCollisions(point, members, selfId, null);
+
+      const dx = clamped.x - self.position.x;
+      const dz = clamped.z - self.position.z;
+      const rotation = Math.hypot(dx, dz) > 0.04 ? Math.atan2(dx, dz) : self.rotation;
+
+      set({
+        members: members.map((m) =>
+          m.id === selfId
+            ? {
+                ...m,
+                targetPosition: clamped,
+                rotation,
+                chairId: null,
+                onStage: false,
+                lastSeen: Date.now(),
+              }
+            : m
+        ),
+        activeSpeakerId: activeSpeakerId === selfId ? null : activeSpeakerId,
+      });
+
+      realtimeManager.send({
+        type: 'member:patch',
+        id: selfId,
+        patch: {
+          targetPosition: clamped,
+          rotation,
+          chairId: null,
+          onStage: false,
+        },
+      });
+      if (activeSpeakerId === selfId) {
+        realtimeManager.send({ type: 'stage:set', memberId: null });
+      }
+    },
+
+    nudgeSelf: (dx, dz) => {
+      const { selfId, members, activeSpeakerId } = get();
+      const self = members.find((m) => m.id === selfId);
+      if (!self) return;
+
+      // When leaving a chair via WASD, allow sliding out of that chair's footprint only
+      const nextPos = resolveRoomCollisions(
+        {
+          x: self.position.x + dx,
+          z: self.position.z + dz,
+        },
+        members,
+        selfId,
+        self.chairId
+      );
+      const rotation = Math.hypot(dx, dz) > 0.001 ? Math.atan2(dx, dz) : self.rotation;
+      const nextSpeaker = activeSpeakerId === selfId ? null : activeSpeakerId;
+
+      set({
+        members: members.map((m) =>
+          m.id === selfId
+            ? {
+                ...m,
+                position: nextPos,
+                targetPosition: nextPos,
+                rotation,
+                chairId: null,
+                onStage: false,
+                lastSeen: Date.now(),
+              }
+            : m
+        ),
+        activeSpeakerId: nextSpeaker,
+      });
+
+      realtimeManager.send({
+        type: 'member:patch',
+        id: selfId,
+        patch: {
+          position: nextPos,
+          targetPosition: nextPos,
+          rotation,
+          chairId: null,
+          onStage: false,
+        },
+      });
+      if (activeSpeakerId === selfId) {
+        realtimeManager.send({ type: 'stage:set', memberId: null });
+      }
+    },
+
+    takeStage: (memberId) => {
+      const { selfId, members, activeSpeakerId } = get();
+      const targetId = memberId ?? selfId;
+      if (!targetId) return;
+
+      const targetMember = members.find((m) => m.id === targetId);
+      if (!targetMember) return;
+
+      const nextMembers = members.map((m) => {
+        if (m.id === targetId) {
+          return {
+            ...m,
+            onStage: true,
+            position: { ...STAGE_POSITION },
+            targetPosition: { ...STAGE_POSITION },
+            rotation: STAGE_ROTATION,
+            handRaisedAt: null,
+            lastSeen: Date.now(),
+          };
+        }
+        // Return previous speaker smoothly to their seat
+        if (m.id === activeSpeakerId && m.id !== targetId) {
+          const seat =
+            CHAIR_SLOTS.find((c) => c.id === m.chairId) ??
+            CHAIR_SLOTS.find((c) => c.defaultOwnerId === m.id) ??
+            CHAIR_SLOTS[4];
+          return {
+            ...m,
+            onStage: false,
+            chairId: seat.id,
+            targetPosition: { ...seat.position },
+            rotation: seat.rotation,
+          };
+        }
+        return m;
+      });
+
+      set({ members: nextMembers, activeSpeakerId: targetId });
+      realtimeManager.send({ type: 'stage:set', memberId: targetId });
+      pushSystemMessageLocal(`${targetMember.name} took the speaker podium.`, false);
+    },
+
+    returnToSeat: (memberId) => {
+      const { selfId, members, activeSpeakerId } = get();
+      const targetId = memberId ?? selfId;
+      if (!targetId) return;
+
+      const member = members.find((m) => m.id === targetId);
+      if (!member) return;
+
+      const seat =
+        CHAIR_SLOTS.find((c) => c.id === member.chairId) ??
+        CHAIR_SLOTS.find((c) => c.defaultOwnerId === member.id) ??
+        CHAIR_SLOTS[4];
+
+      set({
+        members: members.map((m) =>
+          m.id === targetId
+            ? {
+                ...m,
+                onStage: false,
+                chairId: seat.id,
+                position: { ...seat.position },
+                targetPosition: { ...seat.position },
+                rotation: seat.rotation,
+                lastSeen: Date.now(),
+              }
+            : m
+        ),
+        activeSpeakerId: activeSpeakerId === targetId ? null : activeSpeakerId,
+      });
+
+      realtimeManager.send({
+        type: 'member:patch',
+        id: targetId,
+        patch: {
+          onStage: false,
+          chairId: seat.id,
+          targetPosition: seat.position,
+          rotation: seat.rotation,
+        },
+      });
+      if (activeSpeakerId === targetId) {
+        realtimeManager.send({ type: 'stage:set', memberId: null });
+      }
+    },
+
+    toggleRaiseHand: () => {
+      const { selfId, members } = get();
+      const self = members.find((m) => m.id === selfId);
+      if (!self) return;
+
+      const nextHand = self.handRaisedAt ? null : Date.now();
+      set({
+        members: members.map((m) =>
+          m.id === selfId ? { ...m, handRaisedAt: nextHand } : m
+        ),
+      });
+      realtimeManager.send({
+        type: 'member:patch',
+        id: selfId,
+        patch: { handRaisedAt: nextHand },
+      });
+      if (nextHand) {
+        pushSystemMessageLocal(`${self.name} raised a hand to speak.`, true);
+      }
+    },
+
+    lowerHandFor: (memberId) => {
+      set((s) => ({
+        members: s.members.map((m) =>
+          m.id === memberId ? { ...m, handRaisedAt: null } : m
+        ),
+      }));
+      realtimeManager.send({
+        type: 'member:patch',
+        id: memberId,
+        patch: { handRaisedAt: null },
+      });
+    },
+
+    callNextInQueue: () => {
+      const queued = get()
+        .members.filter((m) => m.handRaisedAt !== null)
+        .sort((a, b) => (a.handRaisedAt ?? 0) - (b.handRaisedAt ?? 0));
+      if (queued.length === 0) return;
+      get().takeStage(queued[0].id);
+    },
+
+    setVoiceMode: (mode) => set({ voiceMode: mode }),
+    setPushToTalk: (enabled) => set({ pushToTalk: enabled, pttActive: false }),
+    setPttActive: (active) => set({ pttActive: active }),
+    setMicPermission: (perm, error = null) =>
+      set({ micPermission: perm, micError: error }),
+
+    toggleMute: () => {
+      const { selfId, members } = get();
+      const self = members.find((m) => m.id === selfId);
+      if (!self) return;
+      get().setSelfMuted(!self.isMuted);
+    },
+
+    setSelfMuted: (muted) => {
+      const { selfId } = get();
+      if (!selfId) return;
+      set((s) => ({
+        members: s.members.map((m) =>
+          m.id === selfId
+            ? {
+                ...m,
+                isMuted: muted,
+                isSpeaking: muted ? false : m.isSpeaking,
+                audioLevel: muted ? 0 : m.audioLevel,
+              }
+            : m
+        ),
+      }));
+      realtimeManager.send({
+        type: 'member:patch',
+        id: selfId,
+        patch: { isMuted: muted, isSpeaking: muted ? false : undefined },
+      });
+    },
+
+    toggleDeafen: () => {
+      const { selfId, members } = get();
+      const self = members.find((m) => m.id === selfId);
+      if (!self) return;
+      const nextDeaf = !self.isDeafened;
+      set((s) => ({
+        members: s.members.map((m) =>
+          m.id === selfId
+            ? {
+                ...m,
+                isDeafened: nextDeaf,
+                isMuted: nextDeaf ? true : m.isMuted,
+                isSpeaking: nextDeaf ? false : m.isSpeaking,
+              }
+            : m
+        ),
+      }));
+      realtimeManager.send({
+        type: 'member:patch',
+        id: selfId,
+        patch: {
+          isDeafened: nextDeaf,
+          isMuted: nextDeaf ? true : self.isMuted,
+        },
+      });
+    },
+
+    setMemberAudioLevel: (id, level, isSpeaking) => {
+      set((s) => {
+        const target = s.members.find((m) => m.id === id);
+        if (!target) return s;
+        if (
+          target.isSpeaking === isSpeaking &&
+          Math.abs(target.audioLevel - level) < 0.04
+        ) {
+          return s;
+        }
+        return {
+          members: s.members.map((m) =>
+            m.id === id ? { ...m, audioLevel: level, isSpeaking } : m
+          ),
+        };
+      });
+    },
+
+    sendChatMessage: (text) => {
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      const { selfId, members } = get();
+      const self = members.find((m) => m.id === selfId);
+      if (!self) return;
+
+      // Support quick slash commands for delightful meeting UX
+      if (trimmed === '/stage') {
+        get().takeStage();
+        return;
+      }
+      if (trimmed === '/seat') {
+        get().returnToSeat();
+        return;
+      }
+      if (trimmed === '/hand') {
+        get().toggleRaiseHand();
+        return;
+      }
+      if (trimmed === '/plan') {
+        get().setPlannerOpen(true);
+        return;
+      }
+
+      const message: ChatMessage = {
+        id: createId('msg'),
+        senderId: self.id,
+        senderName: self.name,
+        senderRole: self.role,
+        senderColor: self.avatarColor,
+        text: trimmed,
+        timestamp: Date.now(),
+        kind: 'chat',
+        reactions: [],
+      };
+      const next = [...get().messages, message].slice(-120);
+      persistChatMessages(next);
+      set({ messages: next });
+      realtimeManager.send({ type: 'chat:add', message });
+      get().broadcastTyping(false);
+    },
+
+    addSystemNote: (text) => {
+      pushSystemMessageLocal(text, true);
+    },
+
+    toggleReaction: (messageId, emoji) => {
+      const { selfId } = get();
+      if (!selfId) return;
+      const next = get().messages.map((msg) => {
+        if (msg.id !== messageId) return msg;
+        const found = msg.reactions.find((r) => r.emoji === emoji);
+        if (!found) {
+          return {
+            ...msg,
+            reactions: [...msg.reactions, { emoji, userIds: [selfId] }],
+          };
+        }
+        const has = found.userIds.includes(selfId);
+        const userIds = has
+          ? found.userIds.filter((u) => u !== selfId)
+          : [...found.userIds, selfId];
+        return {
+          ...msg,
+          reactions:
+            userIds.length === 0
+              ? msg.reactions.filter((r) => r.emoji !== emoji)
+              : msg.reactions.map((r) =>
+                  r.emoji === emoji ? { ...r, userIds } : r
+                ),
+        };
+      });
+      persistChatMessages(next);
+      set({ messages: next });
+      realtimeManager.send({ type: 'chat:react', messageId, emoji, userId: selfId });
+    },
+
+    pinMessageAsDecision: (messageId) => {
+      const msg = get().messages.find((m) => m.id === messageId);
+      if (!msg || msg.kind === 'system') return;
+      if (msg.pinnedDecisionId) {
+        get().pushToast('Already pinned to Decisions Log.', 'info');
+        return;
+      }
+
+      const decision: DecisionEntry = {
+        id: createId('dec'),
+        text: msg.text,
+        authorName: msg.senderName,
+        authorRole: msg.senderRole,
+        timestamp: Date.now(),
+        sourceMessageId: msg.id,
+      };
+
+      const next = get().messages.map((m) =>
+        m.id === messageId ? { ...m, pinnedDecisionId: decision.id } : m
+      );
+      persistChatMessages(next);
+      set({ messages: next });
+
+      usePlannerStore.getState().addDecision(decision, true);
+      realtimeManager.send({ type: 'chat:pin', messageId, decision });
+      get().pushToast('Pinned to Meeting Decisions Log!', 'success');
+    },
+
+    broadcastTyping: (isTyping) => {
+      const self = get().members.find((m) => m.id === get().selfId);
+      if (!self) return;
+      realtimeManager.send({
+        type: 'typing',
+        userId: self.id,
+        userName: self.name,
+        isTyping,
+      });
+    },
+
+    connectRealtime: (tryServer = false) => {
+      realtimeManager.start(
+        get().roomId,
+        (event) => get().handleRealtimeEvent(event),
+        (mode, detail) => set({ syncMode: mode, syncDetail: detail }),
+        tryServer
+      );
+    },
+
+    switchToLocalSync: () => {
+      realtimeManager.useLocalOnly();
+    },
+
+    handleRealtimeEvent: (event) => {
+      const { selfId } = get();
+      switch (event.type) {
+        case 'member:upsert': {
+          if (event.member.id === selfId) return;
+          set((s) => {
+            const exists = s.members.some((m) => m.id === event.member.id);
+            const incoming: RoomMember = {
+              ...event.member,
+              cosmetics: { ...DEFAULT_COSMETICS, ...(event.member.cosmetics ?? {}) },
+              isSelf: false,
+              isSimulated: false,
+            };
+            return {
+              members: exists
+                ? s.members.map((m) => (m.id === incoming.id ? incoming : m))
+                : [...s.members, incoming],
+            };
+          });
+          break;
+        }
+        case 'member:patch': {
+          if (event.id === selfId) return;
+          set((s) => ({
+            members: s.members.map((m) =>
+              m.id === event.id
+                ? { ...m, ...event.patch, lastSeen: Date.now() }
+                : m
+            ),
+          }));
+          break;
+        }
+        case 'member:remove': {
+          set((s) => ({
+            members: s.members.filter((m) => m.id !== event.id || m.isSelf),
+            activeSpeakerId: s.activeSpeakerId === event.id ? null : s.activeSpeakerId,
+          }));
+          break;
+        }
+        case 'stage:set': {
+          const prevSpeaker = get().activeSpeakerId;
+          set((s) => ({
+            activeSpeakerId: event.memberId,
+            members: s.members.map((m) => {
+              if (event.memberId && m.id === event.memberId) {
+                return {
+                  ...m,
+                  onStage: true,
+                  targetPosition: { ...STAGE_POSITION },
+                  rotation: STAGE_ROTATION,
+                  handRaisedAt: null,
+                };
+              }
+              if (prevSpeaker && m.id === prevSpeaker && m.id !== event.memberId) {
+                const seat =
+                  CHAIR_SLOTS.find((c) => c.id === m.chairId) ??
+                  CHAIR_SLOTS.find((c) => c.defaultOwnerId === m.id) ??
+                  CHAIR_SLOTS[4];
+                return {
+                  ...m,
+                  onStage: false,
+                  chairId: seat.id,
+                  targetPosition: { ...seat.position },
+                  rotation: seat.rotation,
+                };
+              }
+              return m;
+            }),
+          }));
+          break;
+        }
+        case 'chat:add': {
+          set((s) => {
+            if (s.messages.some((m) => m.id === event.message.id)) return s;
+            const next = [...s.messages, event.message].slice(-120);
+            persistChatMessages(next);
+            return { messages: next };
+          });
+          break;
+        }
+        case 'chat:react': {
+          set((s) => {
+            const next = s.messages.map((msg) => {
+              if (msg.id !== event.messageId) return msg;
+              const found = msg.reactions.find((r) => r.emoji === event.emoji);
+              if (!found) {
+                return {
+                  ...msg,
+                  reactions: [
+                    ...msg.reactions,
+                    { emoji: event.emoji, userIds: [event.userId] },
+                  ],
+                };
+              }
+              const has = found.userIds.includes(event.userId);
+              const userIds = has
+                ? found.userIds.filter((u) => u !== event.userId)
+                : [...found.userIds, event.userId];
+              return {
+                ...msg,
+                reactions:
+                  userIds.length === 0
+                    ? msg.reactions.filter((r) => r.emoji !== event.emoji)
+                    : msg.reactions.map((r) =>
+                        r.emoji === event.emoji ? { ...r, userIds } : r
+                      ),
+              };
+            });
+            persistChatMessages(next);
+            return { messages: next };
+          });
+          break;
+        }
+        case 'chat:pin': {
+          set((s) => {
+            const next = s.messages.map((m) =>
+              m.id === event.messageId
+                ? { ...m, pinnedDecisionId: event.decision.id }
+                : m
+            );
+            persistChatMessages(next);
+            return { messages: next };
+          });
+          usePlannerStore.getState().addDecision(event.decision, false);
+          break;
+        }
+        case 'typing': {
+          if (event.userId === selfId) return;
+          set((s) => {
+            const next = { ...s.typingUsers };
+            if (event.isTyping) {
+              next[event.userId] = {
+                name: event.userName,
+                until: Date.now() + 3000,
+              };
+            } else {
+              delete next[event.userId];
+            }
+            return { typingUsers: next };
+          });
+          break;
+        }
+        case 'planner:replace': {
+          usePlannerStore.getState().applyRemotePlanner(event.planner);
+          break;
+        }
+        case 'state:request': {
+          if (event.fromId === selfId || !get().hasJoined) return;
+          realtimeManager.send({
+            type: 'state:snapshot',
+            targetId: event.fromId,
+            members: get().members.filter((m) => !m.isSimulated),
+            messages: get().messages,
+            planner: usePlannerStore.getState().planner,
+            activeSpeakerId: get().activeSpeakerId,
+          });
+          break;
+        }
+        case 'state:snapshot': {
+          if (event.targetId !== selfId) return;
+          usePlannerStore.getState().applyRemotePlanner(event.planner);
+          set((s) => {
+            const merged = new Map<string, RoomMember>();
+            for (const m of s.members) merged.set(m.id, m);
+            for (const remote of event.members) {
+              if (remote.id === selfId) continue;
+              merged.set(remote.id, { ...remote, isSelf: false, isSimulated: false });
+            }
+            const mergedMsgs = [...s.messages];
+            for (const rm of event.messages) {
+              if (!mergedMsgs.some((m) => m.id === rm.id)) mergedMsgs.push(rm);
+            }
+            mergedMsgs.sort((a, b) => a.timestamp - b.timestamp);
+            persistChatMessages(mergedMsgs);
+            return {
+              members: Array.from(merged.values()),
+              messages: mergedMsgs.slice(-120),
+              activeSpeakerId: event.activeSpeakerId ?? s.activeSpeakerId,
+            };
+          });
+          break;
+        }
+        case 'sfx:play': {
+          const self = get().members.find((m) => m.id === selfId);
+          if (!self?.isDeafened) {
+            soundboard.play(event.sfx);
+          }
+          get().pushToast(`${event.byName} played ${event.sfx}`, 'info');
+          break;
+        }
+        case 'rtc:signal': {
+          // Handled by voiceEngine via subscriber
+          voiceSignalHandler?.(event);
+          break;
+        }
+      }
+    },
+
+    simulatePeerPulse: (memberId) => {
+      set((s) => ({
+        members: s.members.map((m) =>
+          m.id === memberId
+            ? {
+                ...m,
+                isMuted: false,
+                isSpeaking: true,
+                audioLevel: 0.72,
+              }
+            : m
+        ),
+      }));
+      window.setTimeout(() => {
+        set((s) => ({
+          members: s.members.map((m) =>
+            m.id === memberId
+              ? { ...m, isSpeaking: false, audioLevel: 0 }
+              : m
+          ),
+        }));
+      }, 2200);
+    },
+
+    setSimulatedRosterVisible: (_visible) => {
+      // Disabled: only real connected users appear in the room
+    },
+  };
+});
+
+let voiceSignalHandler: ((event: Extract<RealtimeEvent, { type: 'rtc:signal' }>) => void) | null = null;
+
+export function registerVoiceSignalHandler(
+  handler: ((event: Extract<RealtimeEvent, { type: 'rtc:signal' }>) => void) | null
+): void {
+  voiceSignalHandler = handler;
+}

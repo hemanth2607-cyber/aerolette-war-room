@@ -1,0 +1,349 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  Camera,
+  Eye,
+  EyeOff,
+  Hand,
+  LayoutDashboard,
+  Mic,
+  MicOff,
+  Presentation,
+  RotateCcw,
+  Sparkles,
+} from 'lucide-react';
+import { usePlannerStore } from '../../store/plannerStore';
+import { useRoomStore } from '../../store/roomStore';
+import { WarRoomScene, type HoverHint } from './WarRoomScene';
+
+function isTypingInInput(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+}
+
+export function SpatialRoom() {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const sceneRef = useRef<WarRoomScene | null>(null);
+  const badgeElsRef = useRef<Record<string, HTMLDivElement | null>>({});
+  const wbPillRef = useRef<HTMLButtonElement | null>(null);
+
+  const [webglError, setWebglError] = useState<string | null>(null);
+  const [hoverHint, setHoverHint] = useState<HoverHint>({
+    kind: null,
+    label: '',
+    x: 0,
+    y: 0,
+  });
+
+  const members = useRoomStore((s) => s.members);
+  const activeSpeakerId = useRoomStore((s) => s.activeSpeakerId);
+  const hasJoined = useRoomStore((s) => s.hasJoined);
+  const showNametags = useRoomStore((s) => s.showNametags);
+  const planner = usePlannerStore((s) => s.planner);
+
+  // Initialize Three.js scene once — project badge transforms straight to DOM for zero React re-render overhead
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    try {
+      const warRoom = new WarRoomScene(el, {
+        onClickChair: (chairId) => {
+          useRoomStore.getState().sitInChair(chairId);
+        },
+        onClickWhiteboard: () => {
+          useRoomStore.getState().setPlannerOpen(true, 'roadmap');
+        },
+        onClickPodium: () => {
+          const room = useRoomStore.getState();
+          if (room.activeSpeakerId === room.selfId) {
+            room.returnToSeat();
+          } else {
+            room.takeStage();
+          }
+        },
+        onClickFloor: (pos) => {
+          useRoomStore.getState().walkToPoint(pos);
+        },
+        onProjectedBadges: (list, wb) => {
+          for (const b of list) {
+            const node = badgeElsRef.current[b.id];
+            if (!node) continue;
+            if (b.visible) {
+              node.style.opacity = '1';
+              node.style.transform = `translate(-50%, -100%) translate(${b.x.toFixed(1)}px, ${b.y.toFixed(1)}px)`;
+            } else {
+              node.style.opacity = '0';
+            }
+          }
+          const wbEl = wbPillRef.current;
+          if (wbEl) {
+            if (wb.visible) {
+              wbEl.style.opacity = '1';
+              wbEl.style.transform = `translate(-50%, -100%) translate(${wb.x.toFixed(1)}px, ${wb.y.toFixed(1)}px)`;
+            } else {
+              wbEl.style.opacity = '0';
+            }
+          }
+        },
+        onHoverChange: (hint) => setHoverHint(hint),
+      });
+
+      sceneRef.current = warRoom;
+      warRoom.updateMembers(
+        useRoomStore.getState().members,
+        useRoomStore.getState().activeSpeakerId
+      );
+      warRoom.updatePlanner(usePlannerStore.getState().planner);
+
+      return () => {
+        warRoom.dispose();
+        sceneRef.current = null;
+      };
+    } catch (err) {
+      setWebglError(
+        err instanceof Error ? err.message : 'Unable to initialize 3D WebGL room.'
+      );
+      return undefined;
+    }
+  }, []);
+
+  // Push member & speaker updates into Three.js imperatively
+  useEffect(() => {
+    sceneRef.current?.updateMembers(members, activeSpeakerId);
+  }, [members, activeSpeakerId]);
+
+  // Push planner updates into the live whiteboard CanvasTexture
+  useEffect(() => {
+    sceneRef.current?.updatePlanner(planner);
+  }, [planner]);
+
+  // Smooth WASD / Arrow keyboard movement loop
+  useEffect(() => {
+    if (!hasJoined) return;
+    const pressed = new Set<string>();
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isTypingInInput(e.target)) return;
+      const key = e.key.toLowerCase();
+      if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(key)) {
+        pressed.add(key);
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      pressed.delete(e.key.toLowerCase());
+    };
+
+    const onBlur = () => pressed.clear();
+
+    let raf = 0;
+    let last = performance.now();
+    const step = (now: number) => {
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      if (pressed.size > 0) {
+        let dx = 0;
+        let dz = 0;
+        if (pressed.has('w') || pressed.has('arrowup')) dz -= 1;
+        if (pressed.has('s') || pressed.has('arrowdown')) dz += 1;
+        if (pressed.has('a') || pressed.has('arrowleft')) dx -= 1;
+        if (pressed.has('d') || pressed.has('arrowright')) dx += 1;
+        if (dx !== 0 || dz !== 0) {
+          const len = Math.hypot(dx, dz);
+          const speed = 4.2 * dt;
+          useRoomStore.getState().nudgeSelf((dx / len) * speed, (dz / len) * speed);
+        }
+      }
+      raf = requestAnimationFrame(step);
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    raf = requestAnimationFrame(step);
+
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+      cancelAnimationFrame(raf);
+    };
+  }, [hasJoined]);
+
+  // Raise-hand queue rank map
+  const queueOrder = new Map<string, number>();
+  members
+    .filter((m) => m.handRaisedAt !== null)
+    .sort((a, b) => (a.handRaisedAt ?? 0) - (b.handRaisedAt ?? 0))
+    .forEach((m, i) => queueOrder.set(m.id, i + 1));
+
+  return (
+    <div className="relative h-full w-full overflow-hidden bg-[#2b2f3c] select-none">
+      {/* Three.js Canvas Host */}
+      <div ref={containerRef} className="h-full w-full" />
+
+      {/* Graceful WebGL fallback */}
+      {webglError && (
+        <div className="absolute inset-0 flex items-center justify-center bg-[#282b36] p-6 text-center">
+          <div className="max-w-md rounded-2xl border border-[#3e4356] bg-[#2e3241] p-6 shadow-2xl">
+            <h2 className="font-display text-lg text-white">3D Canvas Unavailable</h2>
+            <p className="mt-2 text-sm text-slate-300">{webglError}</p>
+            <button
+              onClick={() => useRoomStore.getState().setPlannerOpen(true)}
+              className="mt-4 rounded-xl bg-sky-400 px-4 py-2 text-sm font-semibold text-slate-950"
+            >
+              Open Startup Planner
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Subtle Floating Whiteboard Pill Anchor */}
+      <button
+        ref={wbPillRef}
+        onClick={() => useRoomStore.getState().setPlannerOpen(true)}
+        style={{ opacity: 0, willChange: 'transform' }}
+        className="pointer-events-auto absolute top-0 left-0 flex items-center gap-1.5 rounded-full border border-sky-300/35 bg-[#252a38]/88 px-3 py-1 text-[11px] font-semibold text-sky-200 shadow-lg backdrop-blur-md transition-colors hover:border-sky-300 hover:bg-sky-400 hover:text-slate-950"
+      >
+        <LayoutDashboard className="h-3 w-3" />
+        Whiteboard Planner
+      </button>
+
+      {/* Compact Projected Avatar Name Badges (toggleable via showNametags) */}
+      {showNametags && (
+      <div className="pointer-events-none absolute inset-0 overflow-hidden">
+        {members.map((m) => {
+          const qRank = queueOrder.get(m.id);
+          const isActiveSpeaker = activeSpeakerId === m.id;
+          return (
+            <div
+              key={m.id}
+              ref={(el) => {
+                badgeElsRef.current[m.id] = el;
+              }}
+              style={{ opacity: 0, willChange: 'transform' }}
+              className="pointer-events-auto absolute top-0 left-0 flex flex-col items-center gap-0.5"
+            >
+              {/* Raised hand queue badge */}
+              {qRank !== undefined && (
+                <div className="flex items-center gap-0.5 rounded-full bg-amber-400 px-1.5 py-0.2 text-[9px] font-bold text-slate-950 shadow">
+                  <Hand className="h-2.5 w-2.5" />#{qRank}
+                </div>
+              )}
+
+              {/* Active Stage pill */}
+              {isActiveSpeaker && (
+                <div className="flex items-center gap-0.5 rounded-full bg-gradient-to-r from-amber-300 to-emerald-300 px-1.5 py-0.2 text-[8.5px] font-bold text-slate-950 shadow">
+                  <Sparkles className="h-2 w-2" />
+                  STAGE
+                </div>
+              )}
+
+              <button
+                onClick={() => useRoomStore.getState().simulatePeerPulse(m.id)}
+                title={`${m.name} • ${m.role} (click to test pulse)`}
+                className={`flex items-center gap-1 rounded-full border px-1.5 py-0.5 shadow-md backdrop-blur-md transition ${
+                  m.isSpeaking
+                    ? 'border-emerald-300 bg-emerald-950/85 ring-2 ring-emerald-400/50'
+                    : m.isSelf
+                    ? 'border-sky-300/60 bg-[#222736]/86'
+                    : 'border-white/15 bg-[#222736]/80 hover:border-white/35'
+                }`}
+              >
+                <span
+                  className="h-2 w-2 shrink-0 rounded-full"
+                  style={{ backgroundColor: m.avatarColor }}
+                />
+                <span className="max-w-[84px] truncate text-[9.5px] font-semibold text-white leading-none">
+                  {m.name}
+                </span>
+                {m.isSpeaking ? (
+                  <span className="flex items-center gap-0.5">
+                    <span className="h-2 w-0.5 animate-pulse rounded-full bg-emerald-300" />
+                    <span className="h-2.5 w-0.5 animate-pulse rounded-full bg-emerald-400" />
+                  </span>
+                ) : m.isMuted ? (
+                  <MicOff className="h-2.5 w-2.5 text-rose-400" />
+                ) : (
+                  <Mic className="h-2.5 w-2.5 text-emerald-300" />
+                )}
+              </button>
+            </div>
+          );
+        })}
+      </div>
+      )}
+
+      {/* Hover Tooltip following raycast targets */}
+      {hoverHint.kind && (
+        <div
+          style={{
+            left: hoverHint.x + 14,
+            top: hoverHint.y - 34,
+          }}
+          className="pointer-events-none absolute z-20 rounded-lg border border-white/15 bg-[#1e222f]/95 px-2.5 py-1 text-xs font-medium text-white shadow-xl backdrop-blur-md"
+        >
+          {hoverHint.label}
+        </div>
+      )}
+
+      {/* Compact Camera Controls (Top-Left of Room) */}
+      <div className="pointer-events-auto absolute top-3 left-3 z-10 flex items-center gap-1.5 rounded-2xl border border-white/10 bg-[#232735]/80 p-1 shadow-lg backdrop-blur-md">
+        <button
+          onClick={() => sceneRef.current?.resetCamera()}
+          title="Reset camera angle"
+          className="flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-[11px] font-medium text-slate-200 transition hover:bg-white/10 hover:text-white"
+        >
+          <RotateCcw className="h-3.5 w-3.5 text-sky-300" />
+          <span className="hidden sm:inline">Room View</span>
+        </button>
+        <button
+          onClick={() => sceneRef.current?.focusStage()}
+          title="Focus podium speaker stage"
+          className="flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-[11px] font-medium text-slate-200 transition hover:bg-white/10 hover:text-white"
+        >
+          <Presentation className="h-3.5 w-3.5 text-amber-300" />
+          <span className="hidden sm:inline">Stage</span>
+        </button>
+        <button
+          onClick={() => sceneRef.current?.focusWhiteboard()}
+          title="Focus strategy whiteboard"
+          className="flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-[11px] font-medium text-slate-200 transition hover:bg-white/10 hover:text-white"
+        >
+          <Camera className="h-3.5 w-3.5 text-emerald-300" />
+          <span className="hidden sm:inline">Board</span>
+        </button>
+        <div className="h-4 w-px bg-white/15" />
+        <button
+          onClick={() => useRoomStore.getState().toggleNametags()}
+          title={showNametags ? 'Hide name tags' : 'Show name tags'}
+          className={`flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-[11px] font-medium transition ${
+            showNametags
+              ? 'bg-sky-400/20 text-sky-200 hover:bg-sky-400/30'
+              : 'text-slate-400 hover:bg-white/10 hover:text-white'
+          }`}
+        >
+          {showNametags ? (
+            <Eye className="h-3.5 w-3.5" />
+          ) : (
+            <EyeOff className="h-3.5 w-3.5" />
+          )}
+          <span className="hidden sm:inline">Tags</span>
+        </button>
+      </div>
+
+      {/* Subtle Bottom-Left Controls Hint */}
+      <div className="pointer-events-none absolute bottom-22 left-3 z-10 hidden items-center gap-2 rounded-xl border border-white/10 bg-[#232735]/72 px-3 py-1.5 text-[11px] text-slate-300 backdrop-blur-md md:flex">
+        <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] text-white">
+          WASD
+        </span>
+        <span>walk</span>
+        <span className="text-white/25">•</span>
+        <span>Click chairs / floor / podium / whiteboard</span>
+        <span className="text-white/25">•</span>
+        <span>Drag to orbit</span>
+      </div>
+    </div>
+  );
+}
