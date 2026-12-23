@@ -1,6 +1,9 @@
 import { useState } from 'react';
 import {
+  Check,
   ClipboardList,
+  Copy,
+  Link2,
   MessageSquare,
   Rocket,
   Server,
@@ -10,12 +13,15 @@ import {
 import { usePlannerStore } from '../../store/plannerStore';
 import { useRoomStore } from '../../store/roomStore';
 import { realtimeManager } from '../../store/realtime/manager';
+import { getInviteUrl } from '../../utils/meetingCode';
 
 export function TopBar() {
   const [showSyncPopover, setShowSyncPopover] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   const members = useRoomStore((s) => s.members);
   const selfId = useRoomStore((s) => s.selfId);
+  const meetingCode = useRoomStore((s) => s.meetingCode);
   const syncMode = useRoomStore((s) => s.syncMode);
   const syncDetail = useRoomStore((s) => s.syncDetail);
   const isChatOpen = useRoomStore((s) => s.isChatOpen);
@@ -23,6 +29,29 @@ export function TopBar() {
   const agenda = usePlannerStore((s) => s.planner.agenda);
 
   const self = members.find((m) => m.id === selfId);
+
+  const copyMeetingCode = async () => {
+    if (!meetingCode) return;
+    try {
+      await navigator.clipboard.writeText(meetingCode);
+      setCopied(true);
+      useRoomStore.getState().pushToast(`Copied code ${meetingCode}`, 'success');
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      useRoomStore.getState().pushToast(meetingCode, 'info');
+    }
+  };
+
+  const copyInviteLink = async () => {
+    if (!meetingCode) return;
+    const link = getInviteUrl(meetingCode);
+    try {
+      await navigator.clipboard.writeText(link);
+      useRoomStore.getState().pushToast('Copied invite link!', 'success');
+    } catch {
+      useRoomStore.getState().pushToast(link, 'info');
+    }
+  };
 
   return (
     <header className="relative z-40 flex h-13 shrink-0 items-center justify-between gap-3 border-b border-white/10 bg-[#202431]/95 px-3 backdrop-blur-xl sm:px-4">
@@ -40,6 +69,31 @@ export function TopBar() {
           </p>
         </div>
       </div>
+
+      {/* Meeting Code Pill (Google Meet–style copyable 12-char code & invite link) */}
+      {meetingCode && (
+        <div className="flex items-center gap-1 rounded-full border border-sky-400/30 bg-sky-400/10 px-2 py-1">
+          <button
+            onClick={() => void copyMeetingCode()}
+            title="Copy 12-character meeting code"
+            className="flex items-center gap-1.5 rounded-full px-1.5 py-0.5 font-mono text-[11px] font-bold tracking-wider text-sky-200 transition hover:text-white"
+          >
+            {copied ? (
+              <Check className="h-3.5 w-3.5 text-emerald-300" />
+            ) : (
+              <Copy className="h-3.5 w-3.5 text-sky-300" />
+            )}
+            <span>{meetingCode}</span>
+          </button>
+          <button
+            onClick={() => void copyInviteLink()}
+            title="Copy direct invite link"
+            className="rounded-full p-1 text-sky-300 transition hover:bg-sky-400/20 hover:text-white"
+          >
+            <Link2 className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Live Agenda Pill (opens planner) */}
       <button

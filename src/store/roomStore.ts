@@ -8,6 +8,7 @@ import {
   createSeedMessages,
 } from '../data/seed';
 import { resolveRoomCollisions } from '../utils/collision';
+import { formatMeetingCode, getInviteUrl, normalizeMeetingCode } from '../utils/meetingCode';
 import { soundboard } from '../audio/soundboard';
 import type {
   AvatarCosmetics,
@@ -113,6 +114,8 @@ function saveProfile(profile: UserProfileChoice): void {
 
 interface RoomStoreState {
   roomId: string;
+  meetingCode: string | null;
+  isCreatedHost: boolean;
   hasJoined: boolean;
   selfId: string;
   members: RoomMember[];
@@ -139,6 +142,7 @@ interface RoomStoreState {
   toasts: ToastItem[];
 
   // Actions
+  enterMeetingRoom: (code: string, isHost: boolean) => void;
   joinAsProfile: (profile: UserProfileChoice) => void;
   leaveConference: () => void;
   announceLeave: () => void;
@@ -211,6 +215,8 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
 
   return {
     roomId: ROOM_ID,
+    meetingCode: null,
+    isCreatedHost: false,
     hasJoined: false,
     selfId: '',
     members: [],
@@ -233,6 +239,33 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
     isCosmeticsModalOpen: false,
     showNametags: loadShowNametags(),
     toasts: [],
+
+    enterMeetingRoom: (code, isHost) => {
+      const formatted = formatMeetingCode(code);
+      const raw = normalizeMeetingCode(code);
+      // Update browser URL so the host can simply copy the address bar or invite link
+      try {
+        window.history.replaceState(null, '', getInviteUrl(formatted));
+      } catch {
+        // ignore history errors
+      }
+      set({
+        roomId: `awr-${raw}`,
+        meetingCode: formatted,
+        isCreatedHost: isHost,
+        hasJoined: false,
+        members: [],
+        messages: createSeedMessages(),
+        activeSpeakerId: null,
+        isProfileModalOpen: true,
+        isCosmeticsModalOpen: false,
+        isPlannerOpen: false,
+      });
+      get().connectRealtime(false);
+      if (isHost) {
+        get().pushToast(`Meeting created: ${formatted}`, 'success');
+      }
+    },
 
     joinAsProfile: (profile) => {
       saveProfile(profile);
@@ -325,12 +358,22 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
       if (self) {
         pushSystemMessageLocal(`${self.name} left the conference.`, true);
       }
+      realtimeManager.stop();
+      try {
+        const cleanUrl = new URL(window.location.href);
+        cleanUrl.searchParams.delete('room');
+        window.history.replaceState(null, '', cleanUrl.toString());
+      } catch {
+        // ignore
+      }
       set({
+        meetingCode: null,
+        isCreatedHost: false,
         hasJoined: false,
         selfId: '',
-        members: members.filter((m) => m.id !== selfId),
-        activeSpeakerId: activeSpeakerId === selfId ? null : activeSpeakerId,
-        isProfileModalOpen: true,
+        members: [],
+        activeSpeakerId: null,
+        isProfileModalOpen: false,
         isCosmeticsModalOpen: false,
         isPlannerOpen: false,
       });

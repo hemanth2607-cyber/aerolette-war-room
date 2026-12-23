@@ -4,12 +4,14 @@ import { voiceEngine } from './audio/voiceEngine';
 import { PlannerDrawer } from './components/planner/PlannerDrawer';
 import { SpatialRoom } from './components/room/SpatialRoom';
 import { CosmeticsModal } from './components/ui/CosmeticsModal';
+import { HomeScreen } from './components/ui/HomeScreen';
 import { ProfileModal } from './components/ui/ProfileModal';
 import { TopBar } from './components/ui/TopBar';
 import { ChatDrawer } from './components/voice/ChatDrawer';
 import { VoiceBar } from './components/voice/VoiceBar';
 import { useRoomStore } from './store/roomStore';
 import { realtimeManager } from './store/realtime/manager';
+import { isValidMeetingCode, normalizeMeetingCode } from './utils/meetingCode';
 
 function detectMobileDevice(): boolean {
   if (typeof navigator === 'undefined') return false;
@@ -23,8 +25,16 @@ function detectMobileDevice(): boolean {
   return mobileUA || narrowTouch;
 }
 
+function getInitialRoomCodeFromUrl(): string {
+  if (typeof window === 'undefined') return '';
+  const raw = new URLSearchParams(window.location.search).get('room') ?? '';
+  return isValidMeetingCode(raw) ? normalizeMeetingCode(raw) : '';
+}
+
 export default function App() {
   const [isMobile, setIsMobile] = useState<boolean>(() => detectMobileDevice());
+  const [initialUrlCode] = useState<string>(() => getInitialRoomCodeFromUrl());
+  const meetingCode = useRoomStore((s) => s.meetingCode);
   const toasts = useRoomStore((s) => s.toasts);
 
   useEffect(() => {
@@ -36,7 +46,6 @@ export default function App() {
   useEffect(() => {
     if (isMobile) return undefined;
 
-    useRoomStore.getState().connectRealtime(false);
     voiceEngine.init();
 
     const handleLeave = () => {
@@ -63,6 +72,11 @@ export default function App() {
         </p>
       </div>
     );
+  }
+
+  // Show clean Home Screen (Start a Meeting / Join with 12-char code) before entering a room
+  if (!meetingCode) {
+    return <HomeScreen initialCode={initialUrlCode} />;
   }
 
   return (

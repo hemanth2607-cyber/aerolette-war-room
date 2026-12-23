@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Lock, Rocket, Sparkles, UserPlus } from 'lucide-react';
+import { Copy, Lock, Rocket, Sparkles, UserPlus } from 'lucide-react';
 import { AVATAR_COLOR_OPTIONS, FOUNDING_TEAM } from '../../data/seed';
 import { loadSavedProfile, useRoomStore } from '../../store/roomStore';
 import type { BadgeId, HairStyle, HeadwearId, OutfitId } from '../../types';
@@ -40,6 +40,7 @@ const BADGE_OPTS: { id: BadgeId; label: string }[] = [
 export function ProfileModal() {
   const isOpen = useRoomStore((s) => s.isProfileModalOpen);
   const hasJoined = useRoomStore((s) => s.hasJoined);
+  const meetingCode = useRoomStore((s) => s.meetingCode);
   const members = useRoomStore((s) => s.members);
   const saved = loadSavedProfile();
 
@@ -143,6 +144,36 @@ export function ProfileModal() {
             </p>
           </div>
         </div>
+
+        {meetingCode && (
+          <div className="mt-4 flex items-center justify-between gap-2 rounded-2xl border border-sky-400/30 bg-sky-400/10 px-3.5 py-2">
+            <div>
+              <p className="text-[10px] font-semibold tracking-wider text-sky-300 uppercase">
+                Meeting Code
+              </p>
+              <p className="font-mono text-sm font-bold tracking-[0.14em] text-white">
+                {meetingCode}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                void navigator.clipboard
+                  ?.writeText(meetingCode)
+                  .then(() =>
+                    useRoomStore
+                      .getState()
+                      .pushToast(`Copied code ${meetingCode}`, 'success')
+                  )
+                  .catch(() => {});
+              }}
+              className="flex items-center gap-1 rounded-xl bg-sky-400 px-2.5 py-1.5 text-[11px] font-bold text-slate-950 transition hover:bg-sky-300"
+            >
+              <Copy className="h-3.5 w-3.5" />
+              Copy
+            </button>
+          </div>
+        )}
 
         {/* Mode Tabs */}
         <div className="mt-5 grid grid-cols-2 gap-1 rounded-2xl bg-[#1b1e29] p-1">
