@@ -440,6 +440,11 @@ export function buildAvatarVisual(member: RoomMember): AvatarVisual {
     blinkTimer: 1.5 + Math.random() * 4,
     dispose: () => {
       group.parent?.remove(group);
+      // Dispose per-avatar geometries only; shared clay/gloss materials live in toyMaterials cache
+      group.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        mesh.geometry?.dispose();
+      });
     },
   };
 }

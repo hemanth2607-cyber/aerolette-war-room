@@ -60,10 +60,8 @@ class RealtimeManager {
         this.statusListener?.(mode, detail || '');
       },
       () => {
-        adapter.disconnect();
-        this.socket = null;
         this.activeMode = 'local';
-        this.statusListener?.('local', 'Local + Multi-Tab Sync (server offline)');
+        this.statusListener?.('local', 'Local + Multi-Tab Sync (server unreachable, retrying)');
       }
     );
   }

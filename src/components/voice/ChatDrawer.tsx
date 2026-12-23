@@ -19,8 +19,16 @@ export function ChatDrawer() {
 
   const [draft, setDraft] = useState('');
   const [emojiMenuFor, setEmojiMenuFor] = useState<string | null>(null);
+  const [, setClockTick] = useState(0);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const typingTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const hasTypers = Object.keys(typingUsers).length > 0;
+    if (!hasTypers) return undefined;
+    const id = window.setInterval(() => setClockTick((v) => v + 1), 1000);
+    return () => window.clearInterval(id);
+  }, [typingUsers]);
 
   useEffect(() => {
     if (isChatOpen) {

@@ -55,6 +55,7 @@ export function ExportBar() {
   };
 
   const handleReset = () => {
+    if (!window.confirm('Reset the planner for everyone in this meeting?')) return;
     usePlannerStore.getState().resetToSeed(selfName);
     useRoomStore.getState().pushToast('Planner reset to Aerolette defaults.', 'info');
   };

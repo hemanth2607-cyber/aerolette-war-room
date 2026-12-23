@@ -18,9 +18,17 @@ class VoiceEngine {
   private peers = new Map<string, RTCPeerConnection>();
   private remoteAudioEls = new Map<string, HTMLAudioElement>();
   private active = false;
+  private offering = new Set<string>();
+  private unsubscribe: (() => void) | null = null;
   private lastSpokeAt = 0;
 
   init(): void {
+    this.unsubscribe = useRoomStore.subscribe((state, prev) => {
+      if (state.members === prev.members) return;
+      const live = new Set(state.members.map((m) => m.id));
+      [...this.peers.keys()].filter((id) => !live.has(id)).forEach((id) => this.dropPeer(id));
+      if (this.active && state.members.length !== prev.members.length) this.connectPeers();
+    });
     registerVoiceSignalHandler((event) => {
       void this.handleSignal(event);
     });
@@ -28,6 +36,7 @@ class VoiceEngine {
 
   dispose(): void {
     registerVoiceSignalHandler(null);
+    this.unsubscribe?.();
     this.stopVoice();
   }
 
@@ -60,15 +69,7 @@ class VoiceEngine {
       this.setupAnalyser(stream);
       this.syncLocalMute();
 
-      // Initiate offers to any real online peers
-      const selfId = room.selfId;
-      for (const m of room.members) {
-        if (m.id !== selfId && !m.isSimulated && m.isOnline) {
-          if (selfId < m.id) {
-            void this.createOfferFor(m.id);
-          }
-        }
-      }
+      this.connectPeers();
 
       room.pushToast('Voice enabled — mic ready.', 'success');
       return true;
@@ -99,7 +100,10 @@ class VoiceEngine {
       this.audioCtx = null;
       this.analyser = null;
     }
-    this.peers.forEach((pc) => pc.close());
+    this.peers.forEach((pc, peerId) => {
+      this.signal(peerId, 'bye', {});
+      pc.close();
+    });
     this.peers.clear();
     this.remoteAudioEls.forEach((el) => {
       el.pause();
@@ -210,16 +214,20 @@ class VoiceEngine {
     }
 
     pc.onicecandidate = (e) => {
-      if (!e.candidate) return;
-      const room = useRoomStore.getState();
-      const signal: SignalingMessage = {
-        roomId: room.roomId,
-        fromId: room.selfId,
-        toId: peerId,
-        kind: 'ice',
-        payload: e.candidate.toJSON(),
-      };
-      realtimeManager.send({ type: 'rtc:signal', signal });
+      if (e.candidate) this.signal(peerId, 'ice', e.candidate.toJSON());
+    };
+
+    // Either side may (re)negotiate, e.g. when a mic is enabled after connecting.
+    pc.onnegotiationneeded = async () => {
+      try {
+        this.offering.add(peerId);
+        await pc.setLocalDescription();
+        this.signal(peerId, 'offer', pc.localDescription!.toJSON());
+      } catch (err) {
+        console.warn('Voice negotiation failed', err);
+      } finally {
+        this.offering.delete(peerId);
+      }
     };
 
     pc.ontrack = (e) => {
@@ -255,49 +263,53 @@ class VoiceEngine {
     return pc;
   }
 
-  private async createOfferFor(peerId: string): Promise<void> {
-    const room = useRoomStore.getState();
-    const pc = this.ensurePeer(peerId);
-    const offer = await pc.createOffer();
-    await pc.setLocalDescription(offer);
-    realtimeManager.send({
-      type: 'rtc:signal',
-      signal: {
-        roomId: room.roomId,
-        fromId: room.selfId,
-        toId: peerId,
-        kind: 'offer',
-        payload: offer,
-      },
-    });
+  private signal(toId: string, kind: SignalingMessage['kind'], payload: SignalingMessage['payload']): void {
+    const { roomId, selfId } = useRoomStore.getState();
+    realtimeManager.send({ type: 'rtc:signal', signal: { roomId, fromId: selfId, toId, kind, payload } });
   }
 
-  private async handleSignal(
-    event: Extract<RealtimeEvent, { type: 'rtc:signal' }>
-  ): Promise<void> {
+  private connectPeers(): void {
+    const { members, selfId } = useRoomStore.getState();
+    for (const m of members) {
+      if (m.id === selfId || m.isSimulated || !m.isOnline || !this.localStream) continue;
+      const pc = this.ensurePeer(m.id);
+      if (pc.getSenders().length === 0) {
+        this.localStream.getTracks().forEach((t) => pc.addTrack(t, this.localStream!));
+      }
+    }
+  }
+
+  private dropPeer(peerId: string): void {
+    this.peers.get(peerId)?.close();
+    this.peers.delete(peerId);
+    this.remoteAudioEls.get(peerId)?.remove();
+    this.remoteAudioEls.delete(peerId);
+  }
+
+  /** "Perfect negotiation": the polite side yields when both offer at once. */
+  private async handleSignal(event: Extract<RealtimeEvent, { type: 'rtc:signal' }>): Promise<void> {
     const room = useRoomStore.getState();
     const sig = event.signal;
     if (sig.toId !== room.selfId || sig.roomId !== room.roomId) return;
+    if (sig.kind === 'bye') return this.dropPeer(sig.fromId);
 
     const pc = this.ensurePeer(sig.fromId);
-    if (sig.kind === 'offer') {
+    try {
+      if (sig.kind === 'ice') {
+        await pc.addIceCandidate(sig.payload as RTCIceCandidateInit);
+        return;
+      }
+      const polite = room.selfId > sig.fromId;
+      const collision =
+        sig.kind === 'offer' && (this.offering.has(sig.fromId) || pc.signalingState !== 'stable');
+      if (collision && !polite) return;
       await pc.setRemoteDescription(sig.payload as RTCSessionDescriptionInit);
-      const answer = await pc.createAnswer();
-      await pc.setLocalDescription(answer);
-      realtimeManager.send({
-        type: 'rtc:signal',
-        signal: {
-          roomId: room.roomId,
-          fromId: room.selfId,
-          toId: sig.fromId,
-          kind: 'answer',
-          payload: answer,
-        },
-      });
-    } else if (sig.kind === 'answer') {
-      await pc.setRemoteDescription(sig.payload as RTCSessionDescriptionInit);
-    } else if (sig.kind === 'ice') {
-      await pc.addIceCandidate(sig.payload as RTCIceCandidateInit).catch(() => {});
+      if (sig.kind === 'offer') {
+        await pc.setLocalDescription();
+        this.signal(sig.fromId, 'answer', pc.localDescription!.toJSON());
+      }
+    } catch (err) {
+      console.warn('Voice signal ignored', err);
     }
   }
 }

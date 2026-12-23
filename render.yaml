@@ -3,7 +3,7 @@ services:
     name: aerolette-war-room-server
     runtime: node
     plan: free
-    buildCommand: npm install
+    buildCommand: npm install --include=dev && npm run build
     startCommand: node server/index.mjs
     healthCheckPath: /health
     envVars:

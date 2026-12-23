@@ -5,7 +5,7 @@ import type { PlannerStateData, RoomMember, Vec2 } from '../../types';
 import { resolveRoomCollisions } from '../../utils/collision';
 import { buildAvatarVisual, getCosmeticsKey, type AvatarVisual } from './avatarMesh';
 import { buildWarRoomProps, type RoomAnimatedRefs } from './roomProps';
-import { createStudioFloorTexture } from './toyMaterials';
+import { clearMaterialCache, createStudioFloorTexture } from './toyMaterials';
 import { WhiteboardTextureController } from './whiteboardTex';
 
 export interface ProjectedBadge {
@@ -623,6 +623,22 @@ export class WarRoomScene {
     dom.removeEventListener('pointerleave', this.handlePointerLeave);
     this.controls.dispose();
     this.wbController.dispose();
+    // Dispose room geometries, materials, and textures on leave to prevent GPU memory leaks
+    this.scene.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      mesh.geometry?.dispose();
+      if (mesh.material) {
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const m of mats) {
+          const std = m as THREE.MeshStandardMaterial;
+          std.map?.dispose?.();
+          std.emissiveMap?.dispose?.();
+          m.dispose();
+        }
+      }
+    });
+    this.avatars.clear();
+    clearMaterialCache();
     this.renderer.dispose();
     if (dom.parentNode === this.container) {
       this.container.removeChild(dom);

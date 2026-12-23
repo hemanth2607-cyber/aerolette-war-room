@@ -2,6 +2,8 @@ import { io, type Socket } from 'socket.io-client';
 import type { RealtimeEvent, SyncMode } from '../../types';
 import type { RealtimeAdapter } from './types';
 
+const CLIENT_KEY = crypto.randomUUID?.() ?? Math.random().toString(36).slice(2);
+
 export class SocketIoAdapter implements RealtimeAdapter {
   readonly mode: SyncMode = 'socket';
   private socket: Socket | null = null;
@@ -24,15 +26,14 @@ export class SocketIoAdapter implements RealtimeAdapter {
 
     const socket = io(this.url, {
       transports: ['websocket', 'polling'],
-      reconnectionAttempts: 2,
-      timeout: 1800,
+      timeout: 20000, // free hosts can take a while to wake; keep retrying
       autoConnect: true,
     });
 
     this.socket = socket;
 
     socket.on('connect', () => {
-      socket.emit('room:join', { roomId });
+      socket.emit('room:join', { roomId, clientKey: CLIENT_KEY });
       onStatus?.('socket', `Live Server (${this.url})`);
     });
 

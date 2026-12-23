@@ -1,4 +1,5 @@
 import type { PipelineStage, PlannerStateData } from '../types';
+import { isValidPlanner } from './validate';
 import { computeProjectedProjectsPerMonth, formatDateTime } from './id';
 
 const STAGE_LABEL: Record<PipelineStage, string> = {
@@ -107,7 +108,7 @@ export function parseImportedPlannerJson(raw: string): PlannerStateData | null {
     ) {
       return null;
     }
-    return {
+    const result = {
       agenda: candidate.agenda,
       phases: candidate.phases,
       pipeline: candidate.pipeline,
@@ -117,6 +118,7 @@ export function parseImportedPlannerJson(raw: string): PlannerStateData | null {
       updatedAt: Date.now(),
       updatedBy: candidate.updatedBy || 'Imported Session',
     };
+    return isValidPlanner(result) ? result : null;
   } catch {
     return null;
   }

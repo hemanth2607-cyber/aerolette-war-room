@@ -473,7 +473,7 @@ export function createSeedPlanner(): PlannerStateData {
         timestamp: now - 1000 * 60 * 22,
       },
     ],
-    updatedAt: now,
+    updatedAt: 0, // an untouched seed must never beat a real edit
     updatedBy: 'G Hemanth',
   };
 }

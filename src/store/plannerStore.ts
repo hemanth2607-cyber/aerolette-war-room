@@ -12,16 +12,17 @@ import type {
   TeamTask,
 } from '../types';
 import { createId } from '../utils/id';
+import { isValidPlanner } from '../utils/validate';
 import { realtimeManager } from './realtime/manager';
 
-const STORAGE_KEY = 'awr:planner:v1';
+let storageKey = 'awr:planner:v2';
 
 function loadInitialPlanner(): PlannerStateData {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(storageKey);
     if (raw) {
       const parsed = JSON.parse(raw) as PlannerStateData;
-      if (parsed && Array.isArray(parsed.phases) && Array.isArray(parsed.pipeline)) {
+      if (isValidPlanner(parsed)) {
         return parsed;
       }
     }
@@ -33,7 +34,7 @@ function loadInitialPlanner(): PlannerStateData {
 
 function savePlanner(planner: PlannerStateData): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(planner));
+    localStorage.setItem(storageKey, JSON.stringify(planner));
   } catch {
     // Ignore storage quota errors
   }
@@ -41,6 +42,7 @@ function savePlanner(planner: PlannerStateData): void {
 
 interface PlannerStoreState {
   planner: PlannerStateData;
+  loadRoom: (roomId: string) => void;
   applyRemotePlanner: (planner: PlannerStateData) => void;
   setAgenda: (agenda: string, by: string) => void;
   updatePhase: (phaseId: string, patch: Partial<Omit<RoadmapPhase, 'id' | 'gates'>>, by: string) => void;
@@ -108,8 +110,13 @@ export const usePlannerStore = create<PlannerStoreState>((set, get) => {
   return {
     planner: loadInitialPlanner(),
 
+    loadRoom: (roomId) => {
+      storageKey = `awr:planner:v2:${roomId}`;
+      set({ planner: loadInitialPlanner() });
+    },
+
     applyRemotePlanner: (planner) => {
-      if (planner.updatedAt >= get().planner.updatedAt) {
+      if (isValidPlanner(planner) && planner.updatedAt >= get().planner.updatedAt) {
         savePlanner(planner);
         set({ planner });
       }

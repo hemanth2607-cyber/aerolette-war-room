@@ -9,6 +9,14 @@ import {
 } from '../data/seed';
 import { resolveRoomCollisions } from '../utils/collision';
 import { formatMeetingCode, getInviteUrl, normalizeMeetingCode } from '../utils/meetingCode';
+import {
+  isValidChatMessage,
+  isValidDecision,
+  isValidMember,
+  isValidSfx,
+  sanitizeCosmetics,
+  sanitizeMemberPatch,
+} from '../utils/validate';
 import { soundboard } from '../audio/soundboard';
 import type {
   AvatarCosmetics,
@@ -192,6 +200,8 @@ interface RoomStoreState {
   setSimulatedRosterVisible: (visible: boolean) => void;
 }
 
+let lastLocalSfxAt = 0;
+
 export const useRoomStore = create<RoomStoreState>((set, get) => {
   const pushSystemMessageLocal = (text: string, broadcast = false) => {
     const msg: ChatMessage = {
@@ -261,6 +271,7 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
         isCosmeticsModalOpen: false,
         isPlannerOpen: false,
       });
+      usePlannerStore.getState().loadRoom(`awr-${raw}`);
       get().connectRealtime(false);
       if (isHost) {
         get().pushToast(`Meeting created: ${formatted}`, 'success');
@@ -435,6 +446,9 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
     },
 
     playSoundEffect: (sfx) => {
+      const now = Date.now();
+      if (now - lastLocalSfxAt < 1200) return;
+      lastLocalSfxAt = now;
       const self = get().members.find((m) => m.id === get().selfId);
       const byName = self?.name ?? 'Someone';
       if (!self?.isDeafened) {
@@ -784,6 +798,10 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
     },
 
     setMemberAudioLevel: (id, level, isSpeaking) => {
+      const before = get().members.find((m) => m.id === id);
+      if (id === get().selfId && before && before.isSpeaking !== isSpeaking) {
+        realtimeManager.send({ type: 'member:patch', id, patch: { isSpeaking, audioLevel: level } });
+      }
       set((s) => {
         const target = s.members.find((m) => m.id === id);
         if (!target) return s;
@@ -802,7 +820,7 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
     },
 
     sendChatMessage: (text) => {
-      const trimmed = text.trim();
+      const trimmed = text.trim().slice(0, 2000);
       if (!trimmed) return;
       const { selfId, members } = get();
       const self = members.find((m) => m.id === selfId);
@@ -922,7 +940,16 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
       realtimeManager.start(
         get().roomId,
         (event) => get().handleRealtimeEvent(event),
-        (mode, detail) => set({ syncMode: mode, syncDetail: detail }),
+        (mode, detail) => {
+          set({ syncMode: mode, syncDetail: detail });
+          // Announce again on every (re)connect: the server forgets us on disconnect.
+          const { hasJoined, selfId, members } = get();
+          const self = members.find((m) => m.id === selfId);
+          if (mode === 'socket' && hasJoined && self) {
+            realtimeManager.send({ type: 'member:upsert', member: { ...self, isSelf: false } });
+            realtimeManager.send({ type: 'state:request', fromId: selfId });
+          }
+        },
         tryServer
       );
     },
@@ -935,12 +962,12 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
       const { selfId } = get();
       switch (event.type) {
         case 'member:upsert': {
-          if (event.member.id === selfId) return;
+          if (!isValidMember(event.member) || event.member.id === selfId) return;
           set((s) => {
             const exists = s.members.some((m) => m.id === event.member.id);
             const incoming: RoomMember = {
               ...event.member,
-              cosmetics: { ...DEFAULT_COSMETICS, ...(event.member.cosmetics ?? {}) },
+              cosmetics: sanitizeCosmetics(event.member.cosmetics, DEFAULT_COSMETICS),
               isSelf: false,
               isSimulated: false,
             };
@@ -953,11 +980,13 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
           break;
         }
         case 'member:patch': {
-          if (event.id === selfId) return;
+          if (event.id === selfId || typeof event.id !== 'string') return;
+          const safePatch = sanitizeMemberPatch(event.patch, DEFAULT_COSMETICS);
+          if (Object.keys(safePatch).length === 0) return;
           set((s) => ({
             members: s.members.map((m) =>
               m.id === event.id
-                ? { ...m, ...event.patch, lastSeen: Date.now() }
+                ? { ...m, ...safePatch, id: m.id, isSelf: m.isSelf, lastSeen: Date.now() }
                 : m
             ),
           }));
@@ -1003,6 +1032,7 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
           break;
         }
         case 'chat:add': {
+          if (!isValidChatMessage(event.message)) return;
           set((s) => {
             if (s.messages.some((m) => m.id === event.message.id)) return s;
             const next = [...s.messages, event.message].slice(-120);
@@ -1045,6 +1075,7 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
           break;
         }
         case 'chat:pin': {
+          if (typeof event.messageId !== 'string' || !isValidDecision(event.decision)) return;
           set((s) => {
             const next = s.messages.map((m) =>
               m.id === event.messageId
@@ -1095,30 +1126,46 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
           set((s) => {
             const merged = new Map<string, RoomMember>();
             for (const m of s.members) merged.set(m.id, m);
-            for (const remote of event.members) {
-              if (remote.id === selfId) continue;
-              merged.set(remote.id, { ...remote, isSelf: false, isSimulated: false });
+            if (Array.isArray(event.members)) {
+              for (const remote of event.members) {
+                if (!isValidMember(remote) || remote.id === selfId) continue;
+                merged.set(remote.id, {
+                  ...remote,
+                  cosmetics: sanitizeCosmetics(remote.cosmetics, DEFAULT_COSMETICS),
+                  isSelf: false,
+                  isSimulated: false,
+                });
+              }
             }
             const mergedMsgs = [...s.messages];
-            for (const rm of event.messages) {
-              if (!mergedMsgs.some((m) => m.id === rm.id)) mergedMsgs.push(rm);
+            if (Array.isArray(event.messages)) {
+              for (const rm of event.messages) {
+                if (isValidChatMessage(rm) && !mergedMsgs.some((m) => m.id === rm.id)) {
+                  mergedMsgs.push(rm);
+                }
+              }
             }
             mergedMsgs.sort((a, b) => a.timestamp - b.timestamp);
             persistChatMessages(mergedMsgs);
             return {
               members: Array.from(merged.values()),
               messages: mergedMsgs.slice(-120),
-              activeSpeakerId: event.activeSpeakerId ?? s.activeSpeakerId,
+              activeSpeakerId:
+                typeof event.activeSpeakerId === 'string' || event.activeSpeakerId === null
+                  ? event.activeSpeakerId
+                  : s.activeSpeakerId,
             };
           });
           break;
         }
         case 'sfx:play': {
+          if (!isValidSfx(event.sfx)) return;
+          const byName = typeof event.byName === 'string' ? event.byName.slice(0, 80) : 'Someone';
           const self = get().members.find((m) => m.id === selfId);
           if (!self?.isDeafened) {
             soundboard.play(event.sfx);
           }
-          get().pushToast(`${event.byName} played ${event.sfx}`, 'info');
+          get().pushToast(`${byName} played ${event.sfx}`, 'info');
           break;
         }
         case 'rtc:signal': {

@@ -174,7 +174,7 @@ export interface SignalingMessage {
   roomId: string;
   fromId: string;
   toId: string;
-  kind: 'offer' | 'answer' | 'ice';
+  kind: 'offer' | 'answer' | 'ice' | 'bye';
   payload: RTCSessionDescriptionInit | RTCIceCandidateInit;
 }
 

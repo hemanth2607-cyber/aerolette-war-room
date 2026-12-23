@@ -2,6 +2,10 @@ import * as THREE from 'three';
 
 const materialCache = new Map<string, THREE.Material>();
 
+export function clearMaterialCache(): void {
+  materialCache.clear();
+}
+
 /**
  * Signature soft matte-satin clay/toy material inspired by the reference 3D object sheet.
  */
