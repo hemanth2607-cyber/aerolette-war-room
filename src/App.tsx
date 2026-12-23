@@ -25,15 +25,34 @@ function detectMobileDevice(): boolean {
   return mobileUA || narrowTouch;
 }
 
-function getInitialRoomCodeFromUrl(): string {
+function isPageReload(): boolean {
+  if (typeof performance === 'undefined') return false;
+  const nav = performance.getEntriesByType('navigation')[0] as
+    | PerformanceNavigationTiming
+    | undefined;
+  return nav?.type === 'reload';
+}
+
+function getDirectInviteCode(): string {
   if (typeof window === 'undefined') return '';
   const raw = new URLSearchParams(window.location.search).get('room') ?? '';
+  if (!raw) return '';
+  if (isPageReload()) {
+    // On refresh, return to clean Home screen without leaving the old code in the URL
+    try {
+      const clean = new URL(window.location.href);
+      clean.searchParams.delete('room');
+      window.history.replaceState(null, '', clean.toString());
+    } catch {
+      // ignore
+    }
+    return '';
+  }
   return isValidMeetingCode(raw) ? normalizeMeetingCode(raw) : '';
 }
 
 export default function App() {
   const [isMobile, setIsMobile] = useState<boolean>(() => detectMobileDevice());
-  const [initialUrlCode] = useState<string>(() => getInitialRoomCodeFromUrl());
   const meetingCode = useRoomStore((s) => s.meetingCode);
   const toasts = useRoomStore((s) => s.toasts);
 
@@ -47,6 +66,12 @@ export default function App() {
     if (isMobile) return undefined;
 
     voiceEngine.init();
+
+    // If someone opened a direct invite link (?room=XXXX-XXXX-XXXX), take them straight into that meeting
+    const inviteCode = getDirectInviteCode();
+    if (inviteCode && !useRoomStore.getState().meetingCode) {
+      useRoomStore.getState().enterMeetingRoom(inviteCode, false);
+    }
 
     const handleLeave = () => {
       useRoomStore.getState().announceLeave();
@@ -76,7 +101,7 @@ export default function App() {
 
   // Show clean Home Screen (Start a Meeting / Join with 12-char code) before entering a room
   if (!meetingCode) {
-    return <HomeScreen initialCode={initialUrlCode} />;
+    return <HomeScreen />;
   }
 
   return (
