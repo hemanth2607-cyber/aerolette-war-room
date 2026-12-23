@@ -20,8 +20,17 @@ export function ChatDrawer() {
   const [draft, setDraft] = useState('');
   const [emojiMenuFor, setEmojiMenuFor] = useState<string | null>(null);
   const [, setClockTick] = useState(0);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const typingTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (typingTimerRef.current !== null) {
+        window.clearTimeout(typingTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const hasTypers = Object.keys(typingUsers).length > 0;
@@ -31,7 +40,10 @@ export function ChatDrawer() {
   }, [typingUsers]);
 
   useEffect(() => {
-    if (isChatOpen) {
+    if (!isChatOpen) return;
+    const scroller = scrollContainerRef.current;
+    // Only auto-scroll if the user is already near the bottom
+    if (!scroller || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 140) {
       scrollEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
   }, [messages.length, isChatOpen]);
@@ -76,7 +88,10 @@ export function ChatDrawer() {
       </div>
 
       {/* Messages List */}
-      <div className="war-scroll flex-1 space-y-2.5 overflow-y-auto px-3 py-3">
+      <div
+        ref={scrollContainerRef}
+        className="war-scroll flex-1 space-y-2.5 overflow-y-auto px-3 py-3"
+      >
         {messages.length === 0 && (
           <div className="flex h-full flex-col items-center justify-center px-4 text-center text-xs text-slate-400">
             <p className="font-semibold text-slate-300">No messages yet</p>
@@ -238,6 +253,7 @@ export function ChatDrawer() {
         <div className="flex items-center gap-2 rounded-2xl border border-white/12 bg-[#1c1f2b] p-1.5 pl-3 focus-within:border-sky-400/60">
           <input
             type="text"
+            maxLength={2000}
             value={draft}
             onChange={(e) => handleChange(e.target.value)}
             placeholder="Message founding team…"

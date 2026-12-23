@@ -1,16 +1,17 @@
 import type { RealtimeEvent, SyncMode } from '../../types';
 import { LocalBroadcastAdapter } from './localAdapter';
-import { SocketIoAdapter } from './socketAdapter';
+import { SocketIoAdapter, type RoomErrorPayload } from './socketAdapter';
 
+const CONFIGURED_SIGNALING_URL = import.meta.env.VITE_SIGNALING_URL;
 const DEFAULT_SERVER_URL =
-  import.meta.env.VITE_SIGNALING_URL ||
+  CONFIGURED_SIGNALING_URL ||
   (window.location.port === '5173'
     ? `${window.location.protocol}//${window.location.hostname}:3001`
     : window.location.origin);
 
 /**
- * Coordinates Socket.io server sync when available and gracefully falls back
- * to zero-config BroadcastChannel multi-tab sync so the app always works immediately.
+ * Coordinates Socket.io server sync when explicitly configured (or running on port 3001)
+ * and falls back cleanly to zero-config BroadcastChannel multi-tab sync.
  */
 class RealtimeManager {
   private local = new LocalBroadcastAdapter();
@@ -19,26 +20,37 @@ class RealtimeManager {
   private roomId = '';
   private listener: ((event: RealtimeEvent) => void) | null = null;
   private statusListener: ((mode: SyncMode, detail: string) => void) | null = null;
+  private errorListener: ((err: RoomErrorPayload) => void) | null = null;
 
   start(
     roomId: string,
     onEvent: (event: RealtimeEvent) => void,
     onStatus: (mode: SyncMode, detail: string) => void,
-    tryServer = false
+    tryServer = false,
+    onError?: (err: RoomErrorPayload) => void
   ): void {
     this.roomId = roomId;
     this.listener = onEvent;
     this.statusListener = onStatus;
+    this.errorListener = onError ?? null;
 
-    // Always connect local BroadcastChannel immediately for instant multi-tab sync
-    this.local.connect(roomId, onEvent, (mode, detail) => {
-      if (this.activeMode !== 'socket') {
-        onStatus(mode, detail || 'Local + Multi-Tab Sync');
+    // Only receive BroadcastChannel events when NOT connected to Socket.io (prevents split-brain)
+    this.local.connect(
+      roomId,
+      (event) => {
+        if (this.activeMode !== 'socket') {
+          this.listener?.(event);
+        }
+      },
+      (mode, detail) => {
+        if (this.activeMode !== 'socket') {
+          onStatus(mode, detail || 'Local + Multi-Tab Sync');
+        }
       }
-    });
+    );
 
-    const isUnifiedServer = window.location.port !== '5173';
-    if (tryServer || Boolean(import.meta.env.VITE_SIGNALING_URL) || isUnifiedServer) {
+    const isDirectUnifiedPort = window.location.port === '3001';
+    if (tryServer || Boolean(CONFIGURED_SIGNALING_URL) || isDirectUnifiedPort) {
       this.attemptSocketConnect();
     }
   }
@@ -62,6 +74,9 @@ class RealtimeManager {
       () => {
         this.activeMode = 'local';
         this.statusListener?.('local', 'Local + Multi-Tab Sync (server unreachable, retrying)');
+      },
+      (err) => {
+        this.errorListener?.(err);
       }
     );
   }
@@ -96,6 +111,9 @@ class RealtimeManager {
     this.socket = null;
     this.local.disconnect();
     this.activeMode = 'local';
+    this.listener = null;
+    this.statusListener = null;
+    this.errorListener = null;
   }
 }
 

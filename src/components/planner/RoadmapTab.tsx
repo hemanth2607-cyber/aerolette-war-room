@@ -130,11 +130,17 @@ export function RoadmapTab() {
                   <span className="text-slate-400">Owner</span>
                   <select
                     value={phase.ownerName}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      const nextName = e.target.value;
+                      const match = FOUNDING_TEAM.find((m) => m.name === nextName);
                       usePlannerStore
                         .getState()
-                        .updatePhase(phase.id, { ownerName: e.target.value }, selfName)
-                    }
+                        .updatePhase(
+                          phase.id,
+                          { ownerName: nextName, ownerId: match?.id ?? phase.ownerId },
+                          selfName
+                        );
+                    }}
                     className="rounded-lg border border-white/10 bg-[#2a2f3e] px-2 py-0.5 text-[11px] font-semibold text-white focus:outline-none"
                   >
                     {FOUNDING_TEAM.map((m) => (
@@ -237,7 +243,7 @@ export function RoadmapTab() {
                         usePlannerStore.getState().removeGate(phase.id, gate.id, selfName)
                       }
                       title="Delete gate"
-                      className="rounded p-0.5 text-slate-500 opacity-0 transition group-hover:opacity-100 hover:text-rose-300"
+                      className="rounded p-0.5 text-slate-500 opacity-55 transition group-hover:opacity-100 hover:text-rose-300"
                     >
                       <Trash2 className="h-3 w-3" />
                     </button>

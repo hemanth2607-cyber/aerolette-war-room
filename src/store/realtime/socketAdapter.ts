@@ -4,6 +4,11 @@ import type { RealtimeAdapter } from './types';
 
 const CLIENT_KEY = crypto.randomUUID?.() ?? Math.random().toString(36).slice(2);
 
+export interface RoomErrorPayload {
+  code?: string;
+  message?: string;
+}
+
 export class SocketIoAdapter implements RealtimeAdapter {
   readonly mode: SyncMode = 'socket';
   private socket: Socket | null = null;
@@ -18,7 +23,8 @@ export class SocketIoAdapter implements RealtimeAdapter {
     roomId: string,
     onEvent: (event: RealtimeEvent) => void,
     onStatus?: (mode: SyncMode, detail?: string) => void,
-    onConnectError?: () => void
+    onConnectError?: () => void,
+    onRoomError?: (err: RoomErrorPayload) => void
   ): void {
     this.disconnect();
     this.roomId = roomId;
@@ -41,12 +47,16 @@ export class SocketIoAdapter implements RealtimeAdapter {
       onEvent(event);
     });
 
+    socket.on('room:error', (payload: RoomErrorPayload) => {
+      onRoomError?.(payload);
+    });
+
     socket.on('connect_error', () => {
       onConnectError?.();
     });
 
     socket.on('disconnect', () => {
-      onStatus?.('local', 'Disconnected — local fallback');
+      onStatus?.('local', 'Disconnected — retrying server…');
     });
   }
 

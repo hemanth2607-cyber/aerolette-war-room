@@ -41,6 +41,13 @@ export function ExportBar() {
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (file.size > 2 * 1024 * 1024) {
+      e.target.value = '';
+      useRoomStore
+        .getState()
+        .pushToast('File too large (max 2 MB JSON backup).', 'warning');
+      return;
+    }
     const text = await file.text();
     const parsed = parseImportedPlannerJson(text);
     e.target.value = '';

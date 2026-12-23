@@ -125,7 +125,11 @@ export function TopBar() {
               <Wifi className="h-3.5 w-3.5 text-sky-300" />
             )}
             <span className="hidden sm:inline">
-              {syncMode === 'socket' ? 'Live Server' : 'Local Sync'}
+              {syncMode === 'socket'
+                ? 'Live Server'
+                : syncMode === 'connecting'
+                ? 'Connecting…'
+                : 'Local Sync'}
             </span>
           </button>
 
@@ -207,7 +211,7 @@ export function TopBar() {
               className="flex h-7 w-7 items-center justify-center rounded-full text-[11px] font-bold text-slate-950"
               style={{ backgroundColor: self.avatarColor }}
             >
-              {self.name.slice(0, 1).toUpperCase()}
+              {Array.from(self.name)[0]?.toUpperCase() ?? '?'}
             </span>
             <span className="hidden max-w-[90px] truncate text-[11px] font-semibold text-white md:inline">
               {self.name}

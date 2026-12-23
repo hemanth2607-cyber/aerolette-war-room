@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Copy, Lock, Rocket, Sparkles, UserPlus } from 'lucide-react';
+import { ArrowLeft, Copy, Lock, Rocket, Sparkles, UserPlus } from 'lucide-react';
 import { AVATAR_COLOR_OPTIONS, FOUNDING_TEAM } from '../../data/seed';
 import { loadSavedProfile, useRoomStore } from '../../store/roomStore';
 import type { BadgeId, HairStyle, HeadwearId, OutfitId } from '../../types';
@@ -131,18 +131,29 @@ export function ProfileModal() {
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#181b25]/70 p-4 backdrop-blur-md">
       <div className="animate-float-in war-scroll relative max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-3xl border border-white/15 bg-[#252938]/98 p-6 shadow-2xl">
         {/* Header */}
-        <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-400 via-blue-500 to-indigo-500 shadow-lg shadow-sky-500/25">
-            <Rocket className="h-5 w-5 text-white" />
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-400 via-blue-500 to-indigo-500 shadow-lg shadow-sky-500/25">
+              <Rocket className="h-5 w-5 text-white" />
+            </div>
+            <div>
+              <h2 className="font-display text-xl font-semibold text-white">
+                Enter Aerolette War Room
+              </h2>
+              <p className="text-xs text-slate-400">
+                1 color per person • Name &amp; color lock once you join
+              </p>
+            </div>
           </div>
-          <div>
-            <h2 className="font-display text-xl font-semibold text-white">
-              Enter Aerolette War Room
-            </h2>
-            <p className="text-xs text-slate-400">
-              1 color per person • Name &amp; color lock once you join
-            </p>
-          </div>
+          <button
+            type="button"
+            onClick={() => useRoomStore.getState().leaveConference()}
+            title="Back to Home screen"
+            className="flex shrink-0 items-center gap-1 rounded-xl border border-white/12 bg-white/6 px-2.5 py-1.5 text-[11px] font-semibold text-slate-300 transition hover:bg-white/12 hover:text-white"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Back
+          </button>
         </div>
 
         {meetingCode && (
@@ -258,6 +269,7 @@ export function ProfileModal() {
                 <input
                   type="text"
                   required
+                  maxLength={80}
                   value={customName}
                   onChange={(e) => setCustomName(e.target.value)}
                   placeholder="e.g. Venkat"
@@ -268,6 +280,7 @@ export function ProfileModal() {
                 <span className="text-[11px] font-semibold text-slate-300">Role / Title</span>
                 <input
                   type="text"
+                  maxLength={80}
                   value={customRole}
                   onChange={(e) => setCustomRole(e.target.value)}
                   placeholder="e.g. Marketing Lead"

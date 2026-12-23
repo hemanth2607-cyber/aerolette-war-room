@@ -7,6 +7,7 @@ export default defineConfig({
   server: {
     port: 5173,
     host: true,
-    allowedHosts: true,
+    // Enable DNS-rebinding bypass only when explicitly tunneling (VITE_ALLOW_TUNNEL=true)
+    allowedHosts: process.env.VITE_ALLOW_TUNNEL === 'true' ? true : undefined,
   },
 });

@@ -35,9 +35,34 @@ import { createId } from '../utils/id';
 import { usePlannerStore } from './plannerStore';
 import { realtimeManager } from './realtime/manager';
 
-const CHAT_STORAGE_KEY = 'awr:chat:v2';
+let chatStorageKey = 'awr:chat:v2';
 const PROFILE_STORAGE_KEY = 'awr:profile:v1';
 const NAMETAGS_STORAGE_KEY = 'awr:nametags:v1';
+
+let lastMoveSyncAt = 0;
+let pendingMovePatch: Partial<RoomMember> | null = null;
+let moveFlushTimer: number | null = null;
+
+function sendThrottledMove(selfId: string, patch: Partial<RoomMember>): void {
+  const now = performance.now();
+  pendingMovePatch = patch;
+  if (now - lastMoveSyncAt >= 80) {
+    lastMoveSyncAt = now;
+    pendingMovePatch = null;
+    realtimeManager.send({ type: 'member:patch', id: selfId, patch });
+    return;
+  }
+  if (moveFlushTimer === null) {
+    moveFlushTimer = window.setTimeout(() => {
+      moveFlushTimer = null;
+      if (pendingMovePatch) {
+        lastMoveSyncAt = performance.now();
+        realtimeManager.send({ type: 'member:patch', id: selfId, patch: pendingMovePatch });
+        pendingMovePatch = null;
+      }
+    }, 85);
+  }
+}
 
 export interface UserProfileChoice {
   id: string;
@@ -68,10 +93,10 @@ export interface ToastItem {
 
 function loadChatMessages(): ChatMessage[] {
   try {
-    const raw = localStorage.getItem(CHAT_STORAGE_KEY);
+    const raw = localStorage.getItem(chatStorageKey);
     if (raw) {
       const parsed = JSON.parse(raw) as ChatMessage[];
-      if (Array.isArray(parsed)) return parsed;
+      if (Array.isArray(parsed)) return parsed.filter(isValidChatMessage);
     }
   } catch {
     // ignore
@@ -91,7 +116,7 @@ function loadShowNametags(): boolean {
 
 function persistChatMessages(messages: ChatMessage[]): void {
   try {
-    localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(messages.slice(-120)));
+    localStorage.setItem(chatStorageKey, JSON.stringify(messages.slice(-120)));
   } catch {
     // ignore
   }
@@ -169,6 +194,7 @@ interface RoomStoreState {
   sitInChair: (chairId: string) => void;
   walkToPoint: (point: Vec2) => void;
   nudgeSelf: (dx: number, dz: number) => void;
+  flushMovementSync: () => void;
   takeStage: (memberId?: string) => void;
   returnToSeat: (memberId?: string) => void;
   toggleRaiseHand: () => void;
@@ -184,6 +210,7 @@ interface RoomStoreState {
   setSelfMuted: (muted: boolean) => void;
   toggleDeafen: () => void;
   setMemberAudioLevel: (id: string, level: number, isSpeaking: boolean) => void;
+  setLocalAudioPulse: (level: number, isSpeaking: boolean) => void;
 
   // Chat
   sendChatMessage: (text: string) => void;
@@ -253,25 +280,27 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
     enterMeetingRoom: (code, isHost) => {
       const formatted = formatMeetingCode(code);
       const raw = normalizeMeetingCode(code);
-      // Update browser URL so the host can simply copy the address bar or invite link
+      const nextRoomId = `awr-${raw}`;
+      chatStorageKey = `awr:chat:v2:${nextRoomId}`;
       try {
         window.history.replaceState(null, '', getInviteUrl(formatted));
       } catch {
         // ignore history errors
       }
       set({
-        roomId: `awr-${raw}`,
+        roomId: nextRoomId,
         meetingCode: formatted,
         isCreatedHost: isHost,
         hasJoined: false,
         members: [],
-        messages: createSeedMessages(),
+        messages: loadChatMessages(),
+        typingUsers: {},
         activeSpeakerId: null,
         isProfileModalOpen: true,
         isCosmeticsModalOpen: false,
         isPlannerOpen: false,
       });
-      usePlannerStore.getState().loadRoom(`awr-${raw}`);
+      usePlannerStore.getState().loadRoom(nextRoomId);
       get().connectRealtime(false);
       if (isHost) {
         get().pushToast(`Meeting created: ${formatted}`, 'success');
@@ -304,7 +333,15 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
           : AVATAR_COLOR_OPTIONS.find((c) => !takenColors.has(c.color.toLowerCase())) ??
             AVATAR_COLOR_OPTIONS[0];
 
-      const startPos = seat ? { ...seat.position } : { x: 0.4, z: 4.9 };
+      // Safe standing spot when all 10 chairs are full (clear of table edge 4.46 + AVATAR_RADIUS 0.56)
+      const overflowIdx = Math.max(0, existingNonSelf.filter((m) => !m.chairId).length);
+      const overflowPos = resolveRoomCollisions(
+        { x: -1.2 + (overflowIdx % 5) * 1.15, z: 5.25 },
+        existingNonSelf,
+        profile.id,
+        null
+      );
+      const startPos = seat ? { ...seat.position } : overflowPos;
       const startRot = seat ? seat.rotation : Math.PI;
 
       const selfMember: RoomMember = {
@@ -358,16 +395,17 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
     },
 
     leaveConference: () => {
-      const { selfId, members, activeSpeakerId } = get();
-      const self = members.find((m) => m.id === selfId);
+      const { selfId, activeSpeakerId } = get();
+      if (moveFlushTimer !== null) {
+        window.clearTimeout(moveFlushTimer);
+        moveFlushTimer = null;
+      }
+      pendingMovePatch = null;
       if (selfId) {
         if (activeSpeakerId === selfId) {
           realtimeManager.send({ type: 'stage:set', memberId: null });
         }
         realtimeManager.send({ type: 'member:remove', id: selfId });
-      }
-      if (self) {
-        pushSystemMessageLocal(`${self.name} left the conference.`, true);
       }
       realtimeManager.stop();
       try {
@@ -378,12 +416,20 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
         // ignore
       }
       set({
+        roomId: ROOM_ID,
         meetingCode: null,
         isCreatedHost: false,
         hasJoined: false,
         selfId: '',
         members: [],
+        messages: [],
+        typingUsers: {},
         activeSpeakerId: null,
+        voiceMode: 'chat-only',
+        pushToTalk: false,
+        pttActive: false,
+        micPermission: 'unknown',
+        micError: null,
         isProfileModalOpen: false,
         isCosmeticsModalOpen: false,
         isPlannerOpen: false,
@@ -473,11 +519,17 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
       const { selfId, members, activeSpeakerId } = get();
       if (!chair || !selfId) return;
 
+      // Block sitting on any seat occupied OR reserved by someone currently on stage
       const occupant = members.find(
-        (m) => m.chairId === chairId && m.id !== selfId && !m.onStage && m.isOnline
+        (m) => m.chairId === chairId && m.id !== selfId && m.isOnline
       );
       if (occupant) {
-        get().pushToast(`${occupant.name} is already sitting there. Choose an empty seat.`, 'warning');
+        get().pushToast(
+          occupant.onStage
+            ? `${occupant.name}'s seat is reserved while on stage.`
+            : `${occupant.name} is already sitting there. Choose an empty seat.`,
+          'warning'
+        );
         return;
       }
 
@@ -590,19 +642,29 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
         activeSpeakerId: nextSpeaker,
       });
 
-      realtimeManager.send({
-        type: 'member:patch',
-        id: selfId,
-        patch: {
-          position: nextPos,
-          targetPosition: nextPos,
-          rotation,
-          chairId: null,
-          onStage: false,
-        },
+      sendThrottledMove(selfId, {
+        position: nextPos,
+        targetPosition: nextPos,
+        rotation,
+        chairId: null,
+        onStage: false,
       });
       if (activeSpeakerId === selfId) {
         realtimeManager.send({ type: 'stage:set', memberId: null });
+      }
+    },
+
+    flushMovementSync: () => {
+      const { selfId } = get();
+      if (!selfId) return;
+      if (moveFlushTimer !== null) {
+        window.clearTimeout(moveFlushTimer);
+        moveFlushTimer = null;
+      }
+      if (pendingMovePatch) {
+        lastMoveSyncAt = performance.now();
+        realtimeManager.send({ type: 'member:patch', id: selfId, patch: pendingMovePatch });
+        pendingMovePatch = null;
       }
     },
 
@@ -626,18 +688,23 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
             lastSeen: Date.now(),
           };
         }
-        // Return previous speaker smoothly to their seat
+        // Return previous speaker smoothly to their reserved seat or first empty seat
         if (m.id === activeSpeakerId && m.id !== targetId) {
-          const seat =
-            CHAIR_SLOTS.find((c) => c.id === m.chairId) ??
-            CHAIR_SLOTS.find((c) => c.defaultOwnerId === m.id) ??
-            CHAIR_SLOTS[4];
+          const taken = new Set(
+            members.filter((x) => x.id !== m.id && x.isOnline).map((x) => x.chairId)
+          );
+          const ownSeat = CHAIR_SLOTS.find((c) => c.id === m.chairId && !taken.has(c.id));
+          const freeSeat = ownSeat ?? CHAIR_SLOTS.find((c) => !taken.has(c.id));
+          if (!freeSeat) {
+            return { ...m, onStage: false, chairId: null };
+          }
           return {
             ...m,
             onStage: false,
-            chairId: seat.id,
-            targetPosition: { ...seat.position },
-            rotation: seat.rotation,
+            chairId: freeSeat.id,
+            position: { ...freeSeat.position },
+            targetPosition: { ...freeSeat.position },
+            rotation: freeSeat.rotation,
           };
         }
         return m;
@@ -645,7 +712,7 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
 
       set({ members: nextMembers, activeSpeakerId: targetId });
       realtimeManager.send({ type: 'stage:set', memberId: targetId });
-      pushSystemMessageLocal(`${targetMember.name} took the speaker podium.`, false);
+      pushSystemMessageLocal(`${targetMember.name} took the speaker podium.`, true);
     },
 
     returnToSeat: (memberId) => {
@@ -656,10 +723,16 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
       const member = members.find((m) => m.id === targetId);
       if (!member) return;
 
+      const taken = new Set(
+        members.filter((x) => x.id !== targetId && x.isOnline).map((x) => x.chairId)
+      );
       const seat =
-        CHAIR_SLOTS.find((c) => c.id === member.chairId) ??
-        CHAIR_SLOTS.find((c) => c.defaultOwnerId === member.id) ??
-        CHAIR_SLOTS[4];
+        CHAIR_SLOTS.find((c) => c.id === member.chairId && !taken.has(c.id)) ??
+        CHAIR_SLOTS.find((c) => c.defaultOwnerId === member.id && !taken.has(c.id)) ??
+        CHAIR_SLOTS.find((c) => !taken.has(c.id));
+
+      const nextPos = seat ? { ...seat.position } : { x: 0.4, z: 5.25 };
+      const nextRot = seat ? seat.rotation : Math.PI;
 
       set({
         members: members.map((m) =>
@@ -667,10 +740,10 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
             ? {
                 ...m,
                 onStage: false,
-                chairId: seat.id,
-                position: { ...seat.position },
-                targetPosition: { ...seat.position },
-                rotation: seat.rotation,
+                chairId: seat ? seat.id : null,
+                position: nextPos,
+                targetPosition: nextPos,
+                rotation: nextRot,
                 lastSeen: Date.now(),
               }
             : m
@@ -683,9 +756,10 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
         id: targetId,
         patch: {
           onStage: false,
-          chairId: seat.id,
-          targetPosition: seat.position,
-          rotation: seat.rotation,
+          chairId: seat ? seat.id : null,
+          position: nextPos,
+          targetPosition: nextPos,
+          rotation: nextRot,
         },
       });
       if (activeSpeakerId === targetId) {
@@ -793,8 +867,20 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
         patch: {
           isDeafened: nextDeaf,
           isMuted: nextDeaf ? true : self.isMuted,
+          isSpeaking: nextDeaf ? false : self.isSpeaking,
+          audioLevel: nextDeaf ? 0 : self.audioLevel,
         },
       });
+    },
+
+    setLocalAudioPulse: (level, isSpeaking) => {
+      const id = get().selfId;
+      if (!id) return;
+      set((s) => ({
+        members: s.members.map((m) =>
+          m.id === id ? { ...m, audioLevel: level, isSpeaking } : m
+        ),
+      }));
     },
 
     setMemberAudioLevel: (id, level, isSpeaking) => {
@@ -920,7 +1006,7 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
       persistChatMessages(next);
       set({ messages: next });
 
-      usePlannerStore.getState().addDecision(decision, true);
+      usePlannerStore.getState().addDecision(decision, false);
       realtimeManager.send({ type: 'chat:pin', messageId, decision });
       get().pushToast('Pinned to Meeting Decisions Log!', 'success');
     },
@@ -950,7 +1036,18 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
             realtimeManager.send({ type: 'state:request', fromId: selfId });
           }
         },
-        tryServer
+        tryServer,
+        (err) => {
+          if (err.code === 'member_taken') {
+            set({
+              hasJoined: false,
+              selfId: '',
+              isProfileModalOpen: true,
+              members: get().members.filter((m) => !m.isSelf),
+            });
+          }
+          get().pushToast(err.message || 'Room error occurred.', 'warning');
+        }
       );
     },
 
@@ -993,13 +1090,19 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
           break;
         }
         case 'member:remove': {
-          set((s) => ({
-            members: s.members.filter((m) => m.id !== event.id || m.isSelf),
-            activeSpeakerId: s.activeSpeakerId === event.id ? null : s.activeSpeakerId,
-          }));
+          set((s) => {
+            const nextTyping = { ...s.typingUsers };
+            delete nextTyping[event.id];
+            return {
+              members: s.members.filter((m) => m.id !== event.id || m.isSelf),
+              typingUsers: nextTyping,
+              activeSpeakerId: s.activeSpeakerId === event.id ? null : s.activeSpeakerId,
+            };
+          });
           break;
         }
         case 'stage:set': {
+          if (event.memberId !== null && typeof event.memberId !== 'string') return;
           const prevSpeaker = get().activeSpeakerId;
           set((s) => ({
             activeSpeakerId: event.memberId,
@@ -1008,22 +1111,27 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
                 return {
                   ...m,
                   onStage: true,
+                  position: { ...STAGE_POSITION },
                   targetPosition: { ...STAGE_POSITION },
                   rotation: STAGE_ROTATION,
                   handRaisedAt: null,
                 };
               }
               if (prevSpeaker && m.id === prevSpeaker && m.id !== event.memberId) {
+                const taken = new Set(
+                  s.members.filter((x) => x.id !== m.id && x.isOnline).map((x) => x.chairId)
+                );
                 const seat =
-                  CHAIR_SLOTS.find((c) => c.id === m.chairId) ??
-                  CHAIR_SLOTS.find((c) => c.defaultOwnerId === m.id) ??
-                  CHAIR_SLOTS[4];
+                  CHAIR_SLOTS.find((c) => c.id === m.chairId && !taken.has(c.id)) ??
+                  CHAIR_SLOTS.find((c) => !taken.has(c.id));
+                const nextPos = seat ? { ...seat.position } : { x: 0.4, z: 5.25 };
                 return {
                   ...m,
                   onStage: false,
-                  chairId: seat.id,
-                  targetPosition: { ...seat.position },
-                  rotation: seat.rotation,
+                  chairId: seat ? seat.id : null,
+                  position: nextPos,
+                  targetPosition: nextPos,
+                  rotation: seat ? seat.rotation : Math.PI,
                 };
               }
               return m;
@@ -1042,6 +1150,14 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
           break;
         }
         case 'chat:react': {
+          if (
+            typeof event.messageId !== 'string' ||
+            typeof event.emoji !== 'string' ||
+            event.emoji.length > 16 ||
+            typeof event.userId !== 'string'
+          ) {
+            return;
+          }
           set((s) => {
             const next = s.messages.map((msg) => {
               if (msg.id !== event.messageId) return msg;
@@ -1089,12 +1205,18 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
           break;
         }
         case 'typing': {
-          if (event.userId === selfId) return;
+          if (
+            event.userId === selfId ||
+            typeof event.userId !== 'string' ||
+            typeof event.userName !== 'string'
+          ) {
+            return;
+          }
           set((s) => {
             const next = { ...s.typingUsers };
             if (event.isTyping) {
               next[event.userId] = {
-                name: event.userName,
+                name: event.userName.slice(0, 80),
                 until: Date.now() + 3000,
               };
             } else {
@@ -1147,6 +1269,38 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
             }
             mergedMsgs.sort((a, b) => a.timestamp - b.timestamp);
             persistChatMessages(mergedMsgs);
+            // Re-resolve our own seat/color if a remote peer already holds it in the snapshot
+            const self = merged.get(selfId);
+            if (self) {
+              const otherMembers = Array.from(merged.values()).filter((m) => m.id !== selfId);
+              const takenSeats = new Set(otherMembers.map((m) => m.chairId).filter(Boolean));
+              const takenColors = new Set(otherMembers.map((m) => m.avatarColor.toLowerCase()));
+              let updatedSelf = self;
+              if (self.chairId && takenSeats.has(self.chairId)) {
+                const freeSeat = CHAIR_SLOTS.find((c) => !takenSeats.has(c.id));
+                const nextPos = freeSeat ? { ...freeSeat.position } : { x: 0.4, z: 5.25 };
+                updatedSelf = {
+                  ...updatedSelf,
+                  chairId: freeSeat ? freeSeat.id : null,
+                  position: nextPos,
+                  targetPosition: nextPos,
+                  rotation: freeSeat ? freeSeat.rotation : Math.PI,
+                };
+              }
+              if (takenColors.has(self.avatarColor.toLowerCase())) {
+                const freeColor = AVATAR_COLOR_OPTIONS.find(
+                  (c) => !takenColors.has(c.color.toLowerCase())
+                );
+                if (freeColor) {
+                  updatedSelf = {
+                    ...updatedSelf,
+                    avatarColor: freeColor.color,
+                    accentColor: freeColor.accent,
+                  };
+                }
+              }
+              if (updatedSelf !== self) merged.set(selfId, updatedSelf);
+            }
             return {
               members: Array.from(merged.values()),
               messages: mergedMsgs.slice(-120),

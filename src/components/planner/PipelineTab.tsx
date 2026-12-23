@@ -25,8 +25,17 @@ const STAGES: { id: PipelineStage; label: string; color: string }[] = [
 export function PipelineTab() {
   const pipeline = usePlannerStore((s) => s.planner.pipeline);
   const math = usePlannerStore((s) => s.planner.outreachMath);
+  const members = useRoomStore((s) => s.members);
   const selfName =
-    useRoomStore((s) => s.members.find((m) => m.id === s.selfId)?.name) ?? 'Mukila';
+    useRoomStore((s) => s.members.find((m) => m.id === s.selfId)?.name) ??
+    FOUNDING_TEAM[0].name;
+
+  const ownerNames = Array.from(
+    new Set([
+      ...FOUNDING_TEAM.map((m) => m.name),
+      ...members.map((m) => m.name),
+    ])
+  );
 
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [dragOverStage, setDragOverStage] = useState<PipelineStage | null>(null);
@@ -36,7 +45,7 @@ export function PipelineTab() {
   const [formCompany, setFormCompany] = useState('');
   const [formContact, setFormContact] = useState('');
   const [formValue, setFormValue] = useState('Hybrid Build');
-  const [formOwner, setFormOwner] = useState('Mukila');
+  const [formOwner, setFormOwner] = useState(FOUNDING_TEAM[0].name);
   const [formNextStep, setFormNextStep] = useState('');
 
   const projected = computeProjectedProjectsPerMonth(math);
@@ -271,9 +280,9 @@ export function PipelineTab() {
               onChange={(e) => setFormOwner(e.target.value)}
               className="rounded-xl border border-white/12 bg-[#1a1d27] px-2.5 py-1.5 text-xs text-white focus:outline-none"
             >
-              {FOUNDING_TEAM.map((m) => (
-                <option key={m.id} value={m.name}>
-                  {m.name}
+              {ownerNames.map((name) => (
+                <option key={name} value={name}>
+                  {name}
                 </option>
               ))}
             </select>
@@ -361,7 +370,10 @@ export function PipelineTab() {
                   <div
                     key={card.id}
                     draggable
-                    onDragStart={() => setDraggedId(card.id)}
+                    onDragStart={(e) => {
+                      e.dataTransfer.setData('text/plain', card.id);
+                      setDraggedId(card.id);
+                    }}
                     onDragEnd={() => {
                       setDraggedId(null);
                       setDragOverStage(null);

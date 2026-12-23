@@ -44,15 +44,16 @@ export function VoiceBar() {
     voiceEngine.syncLocalMute();
   }, [self?.isMuted, self?.isDeafened, pushToTalk, pttActive, voiceMode]);
 
-  // Push-to-Talk Spacebar listener (when enabled & not typing in an input)
+  // Push-to-Talk Spacebar listener (resets cleanly on window blur; ignores buttons & inputs)
   useEffect(() => {
     if (!pushToTalk || voiceMode !== 'voice') return;
-    const isInput = (t: EventTarget | null) =>
+    const isInteractive = (t: EventTarget | null) =>
       t instanceof HTMLElement &&
-      (['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName) || t.isContentEditable);
+      (['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON', 'A'].includes(t.tagName) ||
+        t.isContentEditable);
 
     const onDown = (e: KeyboardEvent) => {
-      if (e.code === 'Space' && !e.repeat && !isInput(e.target)) {
+      if (e.code === 'Space' && !e.repeat && !isInteractive(e.target)) {
         e.preventDefault();
         useRoomStore.getState().setPttActive(true);
       }
@@ -62,11 +63,16 @@ export function VoiceBar() {
         useRoomStore.getState().setPttActive(false);
       }
     };
+    const onBlur = () => {
+      useRoomStore.getState().setPttActive(false);
+    };
     window.addEventListener('keydown', onDown);
     window.addEventListener('keyup', onUp);
+    window.addEventListener('blur', onBlur);
     return () => {
       window.removeEventListener('keydown', onDown);
       window.removeEventListener('keyup', onUp);
+      window.removeEventListener('blur', onBlur);
     };
   }, [pushToTalk, voiceMode]);
 
@@ -93,7 +99,7 @@ export function VoiceBar() {
     if (micPermission === 'denied' || micPermission === 'unavailable') {
       const ok = await voiceEngine.enableVoice();
       if (!ok) {
-        voiceEngine.triggerSelfTestPulse();
+        voiceEngine.triggerLocalTestPulse();
         return;
       }
     }
@@ -110,7 +116,7 @@ export function VoiceBar() {
           <AudioLines className="h-3.5 w-3.5 shrink-0 text-amber-300" />
           <span className="truncate">{micError}</span>
           <button
-            onClick={() => voiceEngine.triggerSelfTestPulse()}
+            onClick={() => voiceEngine.triggerLocalTestPulse()}
             className="shrink-0 rounded-full bg-amber-300/20 px-2 py-0.5 font-semibold text-amber-200 transition hover:bg-amber-300/30"
           >
             Test Ring
@@ -294,10 +300,10 @@ export function VoiceBar() {
           )}
         </button>
 
-        {/* Test speaking pulse button for instant mic-free QA */}
+        {/* Test speaking pulse button (local visual check only) */}
         <button
-          onClick={() => voiceEngine.triggerSelfTestPulse()}
-          title="Test your glowing avatar speaking ring"
+          onClick={() => voiceEngine.triggerLocalTestPulse()}
+          title="Test your glowing avatar speaking ring locally"
           className="hidden h-9 w-9 items-center justify-center rounded-full bg-white/6 text-slate-300 transition hover:bg-emerald-400/20 hover:text-emerald-200 sm:flex"
         >
           <Sparkles className="h-3.5 w-3.5" />
@@ -387,6 +393,7 @@ export function VoiceBar() {
         {/* Leave Conference Button */}
         <button
           onClick={() => {
+            if (!window.confirm('Leave this conference room?')) return;
             voiceEngine.stopVoice();
             useRoomStore.getState().leaveConference();
           }}

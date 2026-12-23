@@ -16,6 +16,20 @@ import { isValidPlanner } from '../utils/validate';
 import { realtimeManager } from './realtime/manager';
 
 let storageKey = 'awr:planner:v2';
+let broadcastTimer: number | null = null;
+let pendingBroadcast: PlannerStateData | null = null;
+
+function schedulePlannerBroadcast(next: PlannerStateData): void {
+  pendingBroadcast = next;
+  if (broadcastTimer !== null) return;
+  broadcastTimer = window.setTimeout(() => {
+    broadcastTimer = null;
+    if (pendingBroadcast) {
+      realtimeManager.send({ type: 'planner:replace', planner: pendingBroadcast });
+      pendingBroadcast = null;
+    }
+  }, 300);
+}
 
 function loadInitialPlanner(): PlannerStateData {
   try {
@@ -96,7 +110,7 @@ export const usePlannerStore = create<PlannerStoreState>((set, get) => {
     savePlanner(next);
     set({ planner: next });
     if (broadcast) {
-      realtimeManager.send({ type: 'planner:replace', planner: next });
+      schedulePlannerBroadcast(next);
     }
   };
 

@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { usePlannerStore } from '../../store/plannerStore';
 import { useRoomStore } from '../../store/roomStore';
-import { WarRoomScene, type HoverHint } from './WarRoomScene';
+import { WarRoomScene } from './WarRoomScene';
 
 function isTypingInInput(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -26,14 +26,9 @@ export function SpatialRoom() {
   const sceneRef = useRef<WarRoomScene | null>(null);
   const badgeElsRef = useRef<Record<string, HTMLDivElement | null>>({});
   const wbPillRef = useRef<HTMLButtonElement | null>(null);
+  const hoverTooltipRef = useRef<HTMLDivElement | null>(null);
 
   const [webglError, setWebglError] = useState<string | null>(null);
-  const [hoverHint, setHoverHint] = useState<HoverHint>({
-    kind: null,
-    label: '',
-    x: 0,
-    y: 0,
-  });
 
   const members = useRoomStore((s) => s.members);
   const activeSpeakerId = useRoomStore((s) => s.activeSpeakerId);
@@ -41,7 +36,7 @@ export function SpatialRoom() {
   const showNametags = useRoomStore((s) => s.showNametags);
   const planner = usePlannerStore((s) => s.planner);
 
-  // Initialize Three.js scene once — project badge transforms straight to DOM for zero React re-render overhead
+  // Initialize Three.js scene once — project badge & hover transforms straight to DOM (zero React re-renders)
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -86,7 +81,17 @@ export function SpatialRoom() {
             }
           }
         },
-        onHoverChange: (hint) => setHoverHint(hint),
+        onHoverChange: (hint) => {
+          const tip = hoverTooltipRef.current;
+          if (!tip) return;
+          if (hint.kind) {
+            tip.style.opacity = '1';
+            tip.style.transform = `translate(${(hint.x + 14).toFixed(0)}px, ${(hint.y - 34).toFixed(0)}px)`;
+            tip.textContent = hint.label;
+          } else {
+            tip.style.opacity = '0';
+          }
+        },
       });
 
       sceneRef.current = warRoom;
@@ -118,13 +123,18 @@ export function SpatialRoom() {
     sceneRef.current?.updatePlanner(planner);
   }, [planner]);
 
-  // Smooth WASD / Arrow keyboard movement loop
+  // Smooth WASD / Arrow keyboard movement loop (ignored inside inputs or open modals)
   useEffect(() => {
     if (!hasJoined) return;
     const pressed = new Set<string>();
 
+    const isModalOpen = () => {
+      const s = useRoomStore.getState();
+      return s.isPlannerOpen || s.isCosmeticsModalOpen || s.isProfileModalOpen;
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
-      if (isTypingInInput(e.target)) return;
+      if (isTypingInInput(e.target) || isModalOpen()) return;
       const key = e.key.toLowerCase();
       if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(key)) {
         pressed.add(key);
@@ -132,17 +142,25 @@ export function SpatialRoom() {
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
-      pressed.delete(e.key.toLowerCase());
+      const key = e.key.toLowerCase();
+      if (pressed.delete(key) && pressed.size === 0) {
+        useRoomStore.getState().flushMovementSync();
+      }
     };
 
-    const onBlur = () => pressed.clear();
+    const onBlur = () => {
+      if (pressed.size > 0) {
+        pressed.clear();
+        useRoomStore.getState().flushMovementSync();
+      }
+    };
 
     let raf = 0;
     let last = performance.now();
     const step = (now: number) => {
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
-      if (pressed.size > 0) {
+      if (pressed.size > 0 && !isModalOpen()) {
         let dx = 0;
         let dz = 0;
         if (pressed.has('w') || pressed.has('arrowup')) dz -= 1;
@@ -212,81 +230,72 @@ export function SpatialRoom() {
 
       {/* Compact Projected Avatar Name Badges (toggleable via showNametags) */}
       {showNametags && (
-      <div className="pointer-events-none absolute inset-0 overflow-hidden">
-        {members.map((m) => {
-          const qRank = queueOrder.get(m.id);
-          const isActiveSpeaker = activeSpeakerId === m.id;
-          return (
-            <div
-              key={m.id}
-              ref={(el) => {
-                badgeElsRef.current[m.id] = el;
-              }}
-              style={{ opacity: 0, willChange: 'transform' }}
-              className="pointer-events-auto absolute top-0 left-0 flex flex-col items-center gap-0.5"
-            >
-              {/* Raised hand queue badge */}
-              {qRank !== undefined && (
-                <div className="flex items-center gap-0.5 rounded-full bg-amber-400 px-1.5 py-0.2 text-[9px] font-bold text-slate-950 shadow">
-                  <Hand className="h-2.5 w-2.5" />#{qRank}
-                </div>
-              )}
-
-              {/* Active Stage pill */}
-              {isActiveSpeaker && (
-                <div className="flex items-center gap-0.5 rounded-full bg-gradient-to-r from-amber-300 to-emerald-300 px-1.5 py-0.2 text-[8.5px] font-bold text-slate-950 shadow">
-                  <Sparkles className="h-2 w-2" />
-                  STAGE
-                </div>
-              )}
-
-              <button
-                onClick={() => useRoomStore.getState().simulatePeerPulse(m.id)}
-                title={`${m.name} • ${m.role} (click to test pulse)`}
-                className={`flex items-center gap-1 rounded-full border px-1.5 py-0.5 shadow-md backdrop-blur-md transition ${
-                  m.isSpeaking
-                    ? 'border-emerald-300 bg-emerald-950/85 ring-2 ring-emerald-400/50'
-                    : m.isSelf
-                    ? 'border-sky-300/60 bg-[#222736]/86'
-                    : 'border-white/15 bg-[#222736]/80 hover:border-white/35'
-                }`}
+        <div className="pointer-events-none absolute inset-0 overflow-hidden">
+          {members.map((m) => {
+            const qRank = queueOrder.get(m.id);
+            const isActiveSpeaker = activeSpeakerId === m.id;
+            return (
+              <div
+                key={m.id}
+                ref={(el) => {
+                  badgeElsRef.current[m.id] = el;
+                }}
+                style={{ opacity: 0, willChange: 'transform' }}
+                className="pointer-events-none absolute top-0 left-0 flex flex-col items-center gap-0.5"
               >
-                <span
-                  className="h-2 w-2 shrink-0 rounded-full"
-                  style={{ backgroundColor: m.avatarColor }}
-                />
-                <span className="max-w-[84px] truncate text-[9.5px] font-semibold text-white leading-none">
-                  {m.name}
-                </span>
-                {m.isSpeaking ? (
-                  <span className="flex items-center gap-0.5">
-                    <span className="h-2 w-0.5 animate-pulse rounded-full bg-emerald-300" />
-                    <span className="h-2.5 w-0.5 animate-pulse rounded-full bg-emerald-400" />
-                  </span>
-                ) : m.isMuted ? (
-                  <MicOff className="h-2.5 w-2.5 text-rose-400" />
-                ) : (
-                  <Mic className="h-2.5 w-2.5 text-emerald-300" />
+                {qRank !== undefined && (
+                  <div className="flex items-center gap-0.5 rounded-full bg-amber-400 px-1.5 py-0.2 text-[9px] font-bold text-slate-950 shadow">
+                    <Hand className="h-2.5 w-2.5" />#{qRank}
+                  </div>
                 )}
-              </button>
-            </div>
-          );
-        })}
-      </div>
-      )}
 
-      {/* Hover Tooltip following raycast targets */}
-      {hoverHint.kind && (
-        <div
-          style={{
-            left: hoverHint.x + 14,
-            top: hoverHint.y - 34,
-          }}
-          className="pointer-events-none absolute z-20 rounded-lg border border-white/15 bg-[#1e222f]/95 px-2.5 py-1 text-xs font-medium text-white shadow-xl backdrop-blur-md"
-        >
-          {hoverHint.label}
+                {isActiveSpeaker && (
+                  <div className="flex items-center gap-0.5 rounded-full bg-gradient-to-r from-amber-300 to-emerald-300 px-1.5 py-0.2 text-[8.5px] font-bold text-slate-950 shadow">
+                    <Sparkles className="h-2 w-2" />
+                    STAGE
+                  </div>
+                )}
+
+                <div
+                  title={`${m.name} • ${m.role}`}
+                  className={`flex items-center gap-1 rounded-full border px-1.5 py-0.5 shadow-md backdrop-blur-md transition ${
+                    m.isSpeaking
+                      ? 'border-emerald-300 bg-emerald-950/85 ring-2 ring-emerald-400/50'
+                      : m.isSelf
+                      ? 'border-sky-300/60 bg-[#222736]/86'
+                      : 'border-white/15 bg-[#222736]/80'
+                  }`}
+                >
+                  <span
+                    className="h-2 w-2 shrink-0 rounded-full"
+                    style={{ backgroundColor: m.avatarColor }}
+                  />
+                  <span className="max-w-[84px] truncate text-[9.5px] font-semibold leading-none text-white">
+                    {m.name}
+                  </span>
+                  {m.isSpeaking ? (
+                    <span className="flex items-center gap-0.5">
+                      <span className="h-2 w-0.5 animate-pulse rounded-full bg-emerald-300" />
+                      <span className="h-2.5 w-0.5 animate-pulse rounded-full bg-emerald-400" />
+                    </span>
+                  ) : m.isMuted ? (
+                    <MicOff className="h-2.5 w-2.5 text-rose-400" />
+                  ) : (
+                    <Mic className="h-2.5 w-2.5 text-emerald-300" />
+                  )}
+                </div>
+              </div>
+            );
+          })}
         </div>
       )}
+
+      {/* Direct DOM-Ref Hover Tooltip (zero React re-renders on pointermove) */}
+      <div
+        ref={hoverTooltipRef}
+        style={{ opacity: 0, willChange: 'transform' }}
+        className="pointer-events-none absolute top-0 left-0 z-20 rounded-lg border border-white/15 bg-[#1e222f]/95 px-2.5 py-1 text-xs font-medium text-white shadow-xl backdrop-blur-md"
+      />
 
       {/* Compact Camera Controls (Top-Left of Room) */}
       <div className="pointer-events-auto absolute top-3 left-3 z-10 flex items-center gap-1.5 rounded-2xl border border-white/10 bg-[#232735]/80 p-1 shadow-lg backdrop-blur-md">
@@ -324,11 +333,7 @@ export function SpatialRoom() {
               : 'text-slate-400 hover:bg-white/10 hover:text-white'
           }`}
         >
-          {showNametags ? (
-            <Eye className="h-3.5 w-3.5" />
-          ) : (
-            <EyeOff className="h-3.5 w-3.5" />
-          )}
+          {showNametags ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
           <span className="hidden sm:inline">Tags</span>
         </button>
       </div>

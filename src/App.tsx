@@ -57,7 +57,11 @@ export default function App() {
   const toasts = useRoomStore((s) => s.toasts);
 
   useEffect(() => {
-    const onResize = () => setIsMobile(detectMobileDevice());
+    const onResize = () => {
+      // Never kick a user out of an active meeting just for narrowing a laptop window
+      if (useRoomStore.getState().hasJoined) return;
+      setIsMobile(detectMobileDevice());
+    };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);

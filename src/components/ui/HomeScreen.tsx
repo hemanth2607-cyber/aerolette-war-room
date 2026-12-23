@@ -38,7 +38,7 @@ export function HomeScreen({ initialCode = '' }: HomeScreenProps) {
   };
 
   return (
-    <div className="relative flex min-h-screen w-screen flex-col items-center justify-center overflow-hidden bg-[#242834] px-6 text-slate-100">
+    <div className="war-scroll relative flex h-screen w-screen flex-col items-center justify-center overflow-y-auto bg-[#242834] px-6 py-10 text-slate-100">
       {/* Soft ambient studio glow matching the 3D War Room palette */}
       <div className="pointer-events-none absolute -top-32 left-1/2 h-[420px] w-[680px] -translate-x-1/2 rounded-full bg-sky-500/12 blur-[120px]" />
       <div className="pointer-events-none absolute -bottom-24 right-1/4 h-[320px] w-[420px] rounded-full bg-indigo-500/12 blur-[120px]" />

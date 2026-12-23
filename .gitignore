@@ -6,3 +6,4 @@ dist
 *.log
 tsconfig.tsbuildinfo
 .DS_Store
+repomix-output.*

@@ -95,12 +95,19 @@ export class WhiteboardTextureController {
     ctx.textAlign = 'center';
     ctx.fillText('AGENDA', 118, 165);
 
+    const fitText = (text: string, maxWidth: number): string => {
+      if (ctx.measureText(text).width <= maxWidth) return text;
+      let out = text;
+      while (out.length > 1 && ctx.measureText(`${out}…`).width > maxWidth) {
+        out = out.slice(0, -1);
+      }
+      return `${out}…`;
+    };
+
     ctx.textAlign = 'left';
     ctx.fillStyle = '#1e293b';
     ctx.font = '700 28px "Plus Jakarta Sans", system-ui, sans-serif';
-    const agendaClipped =
-      planner.agenda.length > 58 ? planner.agenda.slice(0, 56) + '...' : planner.agenda;
-    ctx.fillText(agendaClipped, 200, 165);
+    ctx.fillText(fitText(planner.agenda, W - 260), 200, 165);
 
     // Three Phase Cards
     const cardW = 378;
@@ -143,6 +150,8 @@ export class WhiteboardTextureController {
           ? '#dcfce7'
           : phase.status === 'completed'
           ? '#dbeafe'
+          : phase.status === 'at-risk'
+          ? '#ffe4e6'
           : '#f1f5f9';
       roundRectPath(ctx, cx + cardW - 122, startY + 20, 100, 30, 10);
       ctx.fill();
@@ -151,6 +160,8 @@ export class WhiteboardTextureController {
           ? '#15803d'
           : phase.status === 'completed'
           ? '#1d4ed8'
+          : phase.status === 'at-risk'
+          ? '#be123c'
           : '#475569';
       ctx.font = '700 14px "Plus Jakarta Sans", system-ui, sans-serif';
       ctx.fillText(phase.status.toUpperCase(), cx + cardW - 72, startY + 36);
@@ -159,15 +170,12 @@ export class WhiteboardTextureController {
       ctx.textAlign = 'left';
       ctx.fillStyle = '#0f172a';
       ctx.font = '700 24px "Plus Jakarta Sans", system-ui, sans-serif';
-      const titleClip = phase.title.length > 22 ? phase.title.slice(0, 21) + '...' : phase.title;
-      ctx.fillText(titleClip, cx + 22, startY + 80);
+      ctx.fillText(fitText(phase.title, cardW - 44), cx + 22, startY + 80);
 
       // Subtitle
       ctx.fillStyle = '#64748b';
       ctx.font = '500 17px "Plus Jakarta Sans", system-ui, sans-serif';
-      const subClip =
-        phase.subtitle.length > 34 ? phase.subtitle.slice(0, 32) + '...' : phase.subtitle;
-      ctx.fillText(subClip, cx + 22, startY + 112);
+      ctx.fillText(fitText(phase.subtitle, cardW - 44), cx + 22, startY + 112);
 
       // Progress bar
       ctx.fillStyle = '#e2e8f0';
