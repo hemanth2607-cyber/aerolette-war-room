@@ -195,6 +195,25 @@ export const FOUNDING_TEAM: TeamPreset[] = [
     },
     preferredChairId: 'chair-right-3',
   },
+  {
+    id: 'parshv',
+    name: 'Parshv',
+    shortName: 'Parshv',
+    role: 'Technical Strategist & Systems Architect',
+    division: 'Architecture & Systems',
+    avatarColor: '#2dd4bf',
+    accentColor: '#ccfbf1',
+    avatarStyle: 'glasses',
+    cosmetics: {
+      hairStyle: 'short',
+      hairColor: 'dark',
+      headwear: 'none',
+      outfit: 'blazer',
+      badge: 'sparkle',
+      glasses: true,
+    },
+    preferredChairId: 'chair-left-2',
+  },
 ];
 
 export const AVATAR_COLOR_OPTIONS = [

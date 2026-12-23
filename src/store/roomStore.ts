@@ -140,6 +140,7 @@ interface RoomStoreState {
 
   // Actions
   joinAsProfile: (profile: UserProfileChoice) => void;
+  leaveConference: () => void;
   announceLeave: () => void;
   updateSelfCosmetics: (patch: Partial<AvatarCosmetics>) => void;
   setChatOpen: (open: boolean) => void;
@@ -310,6 +311,30 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
         true
       );
       get().pushToast(`Joined as ${profile.name}`, 'success');
+    },
+
+    leaveConference: () => {
+      const { selfId, members, activeSpeakerId } = get();
+      const self = members.find((m) => m.id === selfId);
+      if (selfId) {
+        if (activeSpeakerId === selfId) {
+          realtimeManager.send({ type: 'stage:set', memberId: null });
+        }
+        realtimeManager.send({ type: 'member:remove', id: selfId });
+      }
+      if (self) {
+        pushSystemMessageLocal(`${self.name} left the conference.`, true);
+      }
+      set({
+        hasJoined: false,
+        selfId: '',
+        members: members.filter((m) => m.id !== selfId),
+        activeSpeakerId: activeSpeakerId === selfId ? null : activeSpeakerId,
+        isProfileModalOpen: true,
+        isCosmeticsModalOpen: false,
+        isPlannerOpen: false,
+      });
+      get().pushToast('You left the conference.', 'info');
     },
 
     announceLeave: () => {

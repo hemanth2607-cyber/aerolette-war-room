@@ -5,6 +5,7 @@ import {
   Hand,
   HeadphoneOff,
   Headphones,
+  LogOut,
   MessageSquare,
   Mic,
   MicOff,
@@ -379,6 +380,21 @@ export function VoiceBar() {
         >
           <Music className="h-3.5 w-3.5" />
           <span className="hidden sm:inline">SFX</span>
+        </button>
+
+        <div className="mx-0.5 h-6 w-px bg-white/12" />
+
+        {/* Leave Conference Button */}
+        <button
+          onClick={() => {
+            voiceEngine.stopVoice();
+            useRoomStore.getState().leaveConference();
+          }}
+          title="Leave conference"
+          className="flex items-center gap-1.5 rounded-full bg-rose-500/20 px-3 py-2 text-xs font-semibold text-rose-200 ring-1 ring-rose-400/35 transition hover:bg-rose-500 hover:text-white"
+        >
+          <LogOut className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">Leave</span>
         </button>
       </div>
     </div>
