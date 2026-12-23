@@ -2,7 +2,7 @@ import { io, type Socket } from 'socket.io-client';
 import type { RealtimeEvent, SyncMode } from '../../types';
 import type { RealtimeAdapter } from './types';
 
-const CLIENT_KEY = crypto.randomUUID?.() ?? Math.random().toString(36).slice(2);
+export const CLIENT_KEY = crypto.randomUUID?.() ?? Math.random().toString(36).slice(2);
 
 export interface RoomErrorPayload {
   code?: string;
@@ -32,14 +32,18 @@ export class SocketIoAdapter implements RealtimeAdapter {
 
     const socket = io(this.url, {
       transports: ['websocket', 'polling'],
-      timeout: 20000, // free hosts can take a while to wake; keep retrying
+      timeout: 20000,
       autoConnect: true,
     });
 
     this.socket = socket;
 
     socket.on('connect', () => {
-      socket.emit('room:join', { roomId, clientKey: CLIENT_KEY });
+      socket.emit('room:join', { roomId, clientKey: CLIENT_KEY }, (ack?: { ok?: boolean; code?: string; message?: string }) => {
+        if (ack && !ack.ok) {
+          onRoomError?.({ code: ack.code, message: ack.message });
+        }
+      });
       onStatus?.('socket', `Live Server (${this.url})`);
     });
 
@@ -63,6 +67,26 @@ export class SocketIoAdapter implements RealtimeAdapter {
   send(event: RealtimeEvent): void {
     if (this.socket?.connected) {
       this.socket.emit('room:event', { roomId: this.roomId, event });
+    }
+  }
+
+  disbandMeeting(cb?: (res: { ok: boolean; message?: string }) => void): void {
+    if (this.socket?.connected) {
+      this.socket.emit('meeting:disband', {}, (res: { ok: boolean; message?: string }) => cb?.(res));
+    } else {
+      cb?.({ ok: false, message: 'Not connected to server.' });
+    }
+  }
+
+  transferHost(newHostMemberId: string, cb?: (res: { ok: boolean; message?: string }) => void): void {
+    if (this.socket?.connected) {
+      this.socket.emit(
+        'meeting:transfer-host',
+        { newHostMemberId },
+        (res: { ok: boolean; message?: string }) => cb?.(res)
+      );
+    } else {
+      cb?.({ ok: false, message: 'Not connected to server.' });
     }
   }
 

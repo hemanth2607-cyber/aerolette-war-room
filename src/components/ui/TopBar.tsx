@@ -3,6 +3,7 @@ import {
   Check,
   ClipboardList,
   Copy,
+  Crown,
   Link2,
   MessageSquare,
   Rocket,
@@ -21,7 +22,10 @@ export function TopBar() {
 
   const members = useRoomStore((s) => s.members);
   const selfId = useRoomStore((s) => s.selfId);
+  const hostMemberId = useRoomStore((s) => s.hostMemberId);
+  const isCreatedHost = useRoomStore((s) => s.isCreatedHost);
   const meetingCode = useRoomStore((s) => s.meetingCode);
+  const isHost = Boolean(selfId && hostMemberId === selfId) || (!hostMemberId && isCreatedHost);
   const syncMode = useRoomStore((s) => s.syncMode);
   const syncDetail = useRoomStore((s) => s.syncDetail);
   const isChatOpen = useRoomStore((s) => s.isChatOpen);
@@ -216,6 +220,9 @@ export function TopBar() {
             <span className="hidden max-w-[90px] truncate text-[11px] font-semibold text-white md:inline">
               {self.name}
             </span>
+            {isHost && (
+              <Crown className="h-3 w-3 shrink-0 text-amber-300" />
+            )}
           </button>
         )}
       </div>

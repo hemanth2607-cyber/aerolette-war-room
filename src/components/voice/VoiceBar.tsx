@@ -13,6 +13,7 @@ import {
   Presentation,
   Radio,
   Sparkles,
+  Trash2,
   Volume2,
   X,
 } from 'lucide-react';
@@ -25,7 +26,10 @@ export function VoiceBar() {
   const [showSoundboard, setShowSoundboard] = useState(false);
 
   const selfId = useRoomStore((s) => s.selfId);
+  const hostMemberId = useRoomStore((s) => s.hostMemberId);
+  const isCreatedHost = useRoomStore((s) => s.isCreatedHost);
   const members = useRoomStore((s) => s.members);
+  const isHost = Boolean(selfId && hostMemberId === selfId) || (!hostMemberId && isCreatedHost);
   const activeSpeakerId = useRoomStore((s) => s.activeSpeakerId);
   const voiceMode = useRoomStore((s) => s.voiceMode);
   const pushToTalk = useRoomStore((s) => s.pushToTalk);
@@ -390,14 +394,34 @@ export function VoiceBar() {
 
         <div className="mx-0.5 h-6 w-px bg-white/12" />
 
-        {/* Leave Conference Button */}
+        {/* Disband Meeting Button (Author/Host ONLY) */}
+        {isHost && (
+          <button
+            onClick={() => {
+              if (!window.confirm('Disband this meeting and remove everyone?')) return;
+              voiceEngine.stopVoice();
+              useRoomStore.getState().disbandMeeting();
+            }}
+            title="Disband meeting for everyone (Author only)"
+            className="flex items-center gap-1.5 rounded-full border border-rose-400/40 bg-rose-600/25 px-3 py-2 text-xs font-bold text-rose-100 transition hover:bg-rose-600 hover:text-white"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            <span className="hidden md:inline">Disband</span>
+          </button>
+        )}
+
+        {/* Leave Conference Button (Author is routed to Transfer/Disband modal) */}
         <button
           onClick={() => {
-            if (!window.confirm('Leave this conference room?')) return;
-            voiceEngine.stopVoice();
-            useRoomStore.getState().leaveConference();
+            if (!isHost) {
+              if (!window.confirm('Leave this conference room?')) return;
+              voiceEngine.stopVoice();
+              useRoomStore.getState().leaveConference();
+              return;
+            }
+            useRoomStore.getState().requestLeaveConference();
           }}
-          title="Leave conference"
+          title={isHost ? 'Transfer author or disband to leave' : 'Leave conference'}
           className="flex items-center gap-1.5 rounded-full bg-rose-500/20 px-3 py-2 text-xs font-semibold text-rose-200 ring-1 ring-rose-400/35 transition hover:bg-rose-500 hover:text-white"
         >
           <LogOut className="h-3.5 w-3.5" />

@@ -35,9 +35,31 @@ import { createId } from '../utils/id';
 import { usePlannerStore } from './plannerStore';
 import { realtimeManager } from './realtime/manager';
 
+const CHAT_STORAGE_KEY_PREFIX = 'awr:chat:v2:';
 let chatStorageKey = 'awr:chat:v2';
 const PROFILE_STORAGE_KEY = 'awr:profile:v1';
 const NAMETAGS_STORAGE_KEY = 'awr:nametags:v1';
+const LOCAL_MEETINGS_KEY = 'awr:active-meetings:v1';
+
+function loadLocalMeetings(): Record<string, { createdAt: number; hostMemberId: string | null }> {
+  try {
+    const raw = localStorage.getItem(LOCAL_MEETINGS_KEY);
+    if (raw) return JSON.parse(raw) as Record<string, { createdAt: number; hostMemberId: string | null }>;
+  } catch {
+    // ignore
+  }
+  return {};
+}
+
+function saveLocalMeetings(map: Record<string, { createdAt: number; hostMemberId: string | null }>): void {
+  try {
+    localStorage.setItem(LOCAL_MEETINGS_KEY, JSON.stringify(map));
+  } catch {
+    // ignore
+  }
+}
+
+void CHAT_STORAGE_KEY_PREFIX;
 
 let lastMoveSyncAt = 0;
 let pendingMovePatch: Partial<RoomMember> | null = null;
@@ -149,6 +171,8 @@ interface RoomStoreState {
   roomId: string;
   meetingCode: string | null;
   isCreatedHost: boolean;
+  hostMemberId: string | null;
+  isHostExitModalOpen: boolean;
   hasJoined: boolean;
   selfId: string;
   members: RoomMember[];
@@ -175,8 +199,14 @@ interface RoomStoreState {
   toasts: ToastItem[];
 
   // Actions
+  createMeeting: () => Promise<{ ok: boolean; error?: string }>;
+  joinExistingMeeting: (code: string) => Promise<{ ok: boolean; error?: string }>;
   enterMeetingRoom: (code: string, isHost: boolean) => void;
   joinAsProfile: (profile: UserProfileChoice) => void;
+  requestLeaveConference: () => void;
+  setHostExitModalOpen: (open: boolean) => void;
+  transferHostAndLeave: (newHostMemberId: string) => void;
+  disbandMeeting: () => void;
   leaveConference: () => void;
   announceLeave: () => void;
   updateSelfCosmetics: (patch: Partial<AvatarCosmetics>) => void;
@@ -254,6 +284,8 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
     roomId: ROOM_ID,
     meetingCode: null,
     isCreatedHost: false,
+    hostMemberId: null,
+    isHostExitModalOpen: false,
     hasJoined: false,
     selfId: '',
     members: [],
@@ -277,6 +309,47 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
     showNametags: loadShowNametags(),
     toasts: [],
 
+    createMeeting: async () => {
+      const serverRes = await realtimeManager.createMeetingOnServer();
+      if (serverRes.ok) {
+        get().enterMeetingRoom(serverRes.code, true);
+        return { ok: true };
+      }
+      if (serverRes.error !== 'local') {
+        return { ok: false, error: serverRes.error };
+      }
+      // Pure local/offline fallback (no backend configured)
+      const { generateMeetingCode } = await import('../utils/meetingCode');
+      const code = generateMeetingCode();
+      const raw = normalizeMeetingCode(code);
+      const localMap = loadLocalMeetings();
+      localMap[`awr-${raw}`] = { createdAt: Date.now(), hostMemberId: null };
+      saveLocalMeetings(localMap);
+      get().enterMeetingRoom(code, true);
+      return { ok: true };
+    },
+
+    joinExistingMeeting: async (code) => {
+      const formatted = formatMeetingCode(code);
+      const raw = normalizeMeetingCode(code);
+      const roomKey = `awr-${raw}`;
+      if (raw.length !== 12) {
+        return { ok: false, error: 'Enter a valid 12-character meeting code.' };
+      }
+      const check = await realtimeManager.checkMeetingExists(formatted);
+      if (check === 'missing') {
+        return { ok: false, error: 'Meeting does not exist.' };
+      }
+      if (check === 'offline') {
+        const localMap = loadLocalMeetings();
+        if (!localMap[roomKey]) {
+          return { ok: false, error: 'Meeting does not exist.' };
+        }
+      }
+      get().enterMeetingRoom(formatted, false);
+      return { ok: true };
+    },
+
     enterMeetingRoom: (code, isHost) => {
       const formatted = formatMeetingCode(code);
       const raw = normalizeMeetingCode(code);
@@ -291,6 +364,8 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
         roomId: nextRoomId,
         meetingCode: formatted,
         isCreatedHost: isHost,
+        hostMemberId: null,
+        isHostExitModalOpen: false,
         hasJoined: false,
         members: [],
         messages: loadChatMessages(),
@@ -370,12 +445,21 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
 
       // Only real connected peers appear in the room — no fake pre-seeded bots
       const nextMembers = [selfMember, ...existingNonSelf];
+      const shouldBeLocalHost = get().isCreatedHost && !get().hostMemberId;
       set({
         hasJoined: true,
         selfId: profile.id,
+        hostMemberId: shouldBeLocalHost ? profile.id : get().hostMemberId,
         members: nextMembers,
         isProfileModalOpen: false,
       });
+      if (shouldBeLocalHost) {
+        const localMap = loadLocalMeetings();
+        if (localMap[get().roomId]) {
+          localMap[get().roomId].hostMemberId = profile.id;
+          saveLocalMeetings(localMap);
+        }
+      }
 
       // Broadcast join & request latest snapshot from any other open tab/client
       if (prevSelfId && prevSelfId !== profile.id) {
@@ -392,6 +476,77 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
         true
       );
       get().pushToast(`Joined as ${profile.name}`, 'success');
+    },
+
+    requestLeaveConference: () => {
+      const { selfId, hostMemberId, isCreatedHost } = get();
+      const amHost =
+        Boolean(selfId && hostMemberId === selfId) || (!hostMemberId && isCreatedHost);
+      if (amHost) {
+        // Author MUST transfer host role to someone else or disband before leaving
+        set({ isHostExitModalOpen: true });
+        return;
+      }
+      if (!window.confirm('Leave this conference room?')) return;
+      get().leaveConference();
+    },
+
+    setHostExitModalOpen: (open) => set({ isHostExitModalOpen: open }),
+
+    transferHostAndLeave: (newHostMemberId) => {
+      const { selfId, members, roomId } = get();
+      const target = members.find((m) => m.id === newHostMemberId && m.id !== selfId);
+      if (!target) {
+        get().pushToast('Select another participant to become author.', 'warning');
+        return;
+      }
+      const sentViaSocket = realtimeManager.transferHost(newHostMemberId, (res) => {
+        if (!res.ok) {
+          get().pushToast(res.message || 'Could not transfer host.', 'warning');
+          return;
+        }
+        get().leaveConference();
+      });
+      if (!sentViaSocket) {
+        // Local multi-tab fallback
+        const localMap = loadLocalMeetings();
+        if (localMap[roomId]) {
+          localMap[roomId].hostMemberId = newHostMemberId;
+          saveLocalMeetings(localMap);
+        }
+        realtimeManager.send({ type: 'host:changed', hostMemberId: newHostMemberId });
+        set({ hostMemberId: newHostMemberId });
+        get().leaveConference();
+      }
+    },
+
+    disbandMeeting: () => {
+      const { roomId, selfId, hostMemberId, isCreatedHost } = get();
+      const amHost =
+        Boolean(selfId && hostMemberId === selfId) || (!hostMemberId && isCreatedHost);
+      if (!amHost) {
+        get().pushToast('Only the author can disband this meeting.', 'warning');
+        return;
+      }
+      const sentViaSocket = realtimeManager.disbandMeeting((res) => {
+        if (!res.ok) {
+          get().pushToast(res.message || 'Could not disband meeting.', 'warning');
+          return;
+        }
+        get().leaveConference();
+        get().pushToast('Meeting disbanded for everyone.', 'info');
+      });
+      if (!sentViaSocket) {
+        const localMap = loadLocalMeetings();
+        delete localMap[roomId];
+        saveLocalMeetings(localMap);
+        realtimeManager.send({
+          type: 'meeting:disbanded',
+          reason: 'The host disbanded this meeting.',
+        });
+        get().leaveConference();
+        get().pushToast('Meeting disbanded for everyone.', 'info');
+      }
     },
 
     leaveConference: () => {
@@ -419,6 +574,8 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
         roomId: ROOM_ID,
         meetingCode: null,
         isCreatedHost: false,
+        hostMemberId: null,
+        isHostExitModalOpen: false,
         hasJoined: false,
         selfId: '',
         members: [],
@@ -1038,6 +1195,25 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
         },
         tryServer,
         (err) => {
+          if (err.code === 'meeting_not_found' || err.code === 'invalid_code') {
+            realtimeManager.stop();
+            try {
+              const cleanUrl = new URL(window.location.href);
+              cleanUrl.searchParams.delete('room');
+              window.history.replaceState(null, '', cleanUrl.toString());
+            } catch {
+              // ignore
+            }
+            set({
+              meetingCode: null,
+              hasJoined: false,
+              selfId: '',
+              members: [],
+              isProfileModalOpen: false,
+            });
+            get().pushToast(err.message || 'Meeting does not exist.', 'warning');
+            return;
+          }
           if (err.code === 'member_taken') {
             set({
               hasJoined: false,
@@ -1310,6 +1486,28 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
                   : s.activeSpeakerId,
             };
           });
+          break;
+        }
+        case 'host:changed': {
+          if (typeof event.hostMemberId === 'string' && event.hostMemberId.length > 0) {
+            set({ hostMemberId: event.hostMemberId });
+            const nextHost = get().members.find((m) => m.id === event.hostMemberId);
+            if (nextHost) {
+              get().pushToast(`${nextHost.name} is now the meeting author.`, 'info');
+            }
+          }
+          break;
+        }
+        case 'meeting:disbanded': {
+          const reason =
+            typeof event.reason === 'string'
+              ? event.reason
+              : 'The host disbanded this meeting.';
+          const localMap = loadLocalMeetings();
+          delete localMap[get().roomId];
+          saveLocalMeetings(localMap);
+          get().leaveConference();
+          get().pushToast(reason, 'warning');
           break;
         }
         case 'sfx:play': {

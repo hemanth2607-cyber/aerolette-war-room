@@ -31,6 +31,7 @@ export function SpatialRoom() {
   const [webglError, setWebglError] = useState<string | null>(null);
 
   const members = useRoomStore((s) => s.members);
+  const hostMemberId = useRoomStore((s) => s.hostMemberId);
   const activeSpeakerId = useRoomStore((s) => s.activeSpeakerId);
   const hasJoined = useRoomStore((s) => s.hasJoined);
   const showNametags = useRoomStore((s) => s.showNametags);
@@ -273,6 +274,11 @@ export function SpatialRoom() {
                   <span className="max-w-[84px] truncate text-[9.5px] font-semibold leading-none text-white">
                     {m.name}
                   </span>
+                  {hostMemberId === m.id && (
+                    <span className="rounded bg-amber-400/25 px-1 py-0.2 text-[7.5px] font-bold text-amber-200">
+                      HOST
+                    </span>
+                  )}
                   {m.isSpeaking ? (
                     <span className="flex items-center gap-0.5">
                       <span className="h-2 w-0.5 animate-pulse rounded-full bg-emerald-300" />

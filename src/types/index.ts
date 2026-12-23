@@ -218,5 +218,7 @@ export type RealtimeEvent =
       planner: PlannerStateData;
       activeSpeakerId: string | null;
     }
+  | { type: 'host:changed'; hostMemberId: string }
+  | { type: 'meeting:disbanded'; reason: string }
   | { type: 'sfx:play'; sfx: SoundEffectId; byName: string }
   | { type: 'rtc:signal'; signal: SignalingMessage };

@@ -5,6 +5,7 @@ import { PlannerDrawer } from './components/planner/PlannerDrawer';
 import { SpatialRoom } from './components/room/SpatialRoom';
 import { CosmeticsModal } from './components/ui/CosmeticsModal';
 import { HomeScreen } from './components/ui/HomeScreen';
+import { HostExitModal } from './components/ui/HostExitModal';
 import { ProfileModal } from './components/ui/ProfileModal';
 import { TopBar } from './components/ui/TopBar';
 import { ChatDrawer } from './components/voice/ChatDrawer';
@@ -71,10 +72,21 @@ export default function App() {
 
     voiceEngine.init();
 
-    // If someone opened a direct invite link (?room=XXXX-XXXX-XXXX), take them straight into that meeting
+    // If someone opened a direct invite link (?room=XXXX-XXXX-XXXX), validate it exists on the server
     const inviteCode = getDirectInviteCode();
     if (inviteCode && !useRoomStore.getState().meetingCode) {
-      useRoomStore.getState().enterMeetingRoom(inviteCode, false);
+      void useRoomStore.getState().joinExistingMeeting(inviteCode).then((res) => {
+        if (!res.ok) {
+          try {
+            const clean = new URL(window.location.href);
+            clean.searchParams.delete('room');
+            window.history.replaceState(null, '', clean.toString());
+          } catch {
+            // ignore
+          }
+          useRoomStore.getState().pushToast(res.error || 'Meeting does not exist.', 'warning');
+        }
+      });
     }
 
     const handleLeave = () => {
@@ -135,6 +147,9 @@ export default function App() {
 
       {/* Mid-Meeting Cosmetics Only Modal */}
       <CosmeticsModal />
+
+      {/* Author/Host Transfer or Disband Modal */}
+      <HostExitModal />
 
       {/* Non-blocking Toast Notifications */}
       <div className="pointer-events-none fixed top-16 left-1/2 z-50 flex -translate-x-1/2 flex-col items-center gap-2">

@@ -1,6 +1,7 @@
 import http from 'node:http';
 import path from 'node:path';
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import cors from 'cors';
 import express from 'express';
@@ -36,6 +37,7 @@ const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
 app.use(cors({ origin: corsOrigin }));
+app.use(express.json({ limit: '16kb' }));
 app.use((_req, res, next) => {
   res.set({
     'X-Content-Type-Options': 'nosniff',
@@ -47,25 +49,90 @@ app.use((_req, res, next) => {
   next();
 });
 
-// Basic in-memory presence map for quick inspection/health check
-const rooms = new Map();
+const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const ROOM_RE = /^awr-[A-Z0-9]{12}$/;
+
+function generateFormattedCode() {
+  const bytes = crypto.randomBytes(12);
+  let raw = '';
+  for (let i = 0; i < 12; i++) {
+    raw += CODE_ALPHABET[bytes[i] % CODE_ALPHABET.length];
+  }
+  return `${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8, 12)}`;
+}
+
+function normalizeCode(input) {
+  return String(input || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 12);
+}
+
+// Authoritative in-memory meeting registry:
+// A meeting code ONLY exists if a host created it and has not disbanded it.
+const rooms = new Map(); // roomId -> Set<socketId>
+const activeMeetings = new Map(); // roomId -> { roomId, code, hostClientKey, hostMemberId, createdAt }
+
+function ensureUniqueMeeting(clientKey) {
+  let code = generateFormattedCode();
+  let roomId = `awr-${normalizeCode(code)}`;
+  while (activeMeetings.has(roomId)) {
+    code = generateFormattedCode();
+    roomId = `awr-${normalizeCode(code)}`;
+  }
+  const meeting = {
+    roomId,
+    code,
+    hostClientKey: String(clientKey || '').slice(0, 64),
+    hostMemberId: null,
+    createdAt: Date.now(),
+  };
+  activeMeetings.set(roomId, meeting);
+  return meeting;
+}
 
 app.get('/health', (_req, res) => {
   res.json({
     ok: true,
     service: 'aerolette-war-room-sync',
-    activeRooms: rooms.size,
+    activeRooms: activeMeetings.size,
     timestamp: new Date().toISOString(),
+  });
+});
+
+app.post('/api/meetings', (req, res) => {
+  const clientKey = typeof req.body?.clientKey === 'string' ? req.body.clientKey : crypto.randomUUID();
+  const meeting = ensureUniqueMeeting(clientKey);
+  res.status(201).json({
+    ok: true,
+    code: meeting.code,
+    roomId: meeting.roomId,
+    createdAt: meeting.createdAt,
+  });
+});
+
+app.get('/api/meetings/:code', (req, res) => {
+  const clean = normalizeCode(req.params.code);
+  const roomId = `awr-${clean}`;
+  if (clean.length !== 12 || !activeMeetings.has(roomId)) {
+    res.status(404).json({ ok: false, exists: false, error: 'Meeting does not exist.' });
+    return;
+  }
+  const meeting = activeMeetings.get(roomId);
+  const memberCount = rooms.get(roomId)?.size ?? 0;
+  res.json({
+    ok: true,
+    exists: true,
+    code: meeting.code,
+    roomId: meeting.roomId,
+    hostMemberId: meeting.hostMemberId,
+    memberCount,
   });
 });
 
 // Serve the built frontend directly so ONE port/link handles both UI + multiplayer + WebRTC
 if (fs.existsSync(distDir)) {
   app.use(express.static(distDir));
-  // Never serve index.html for missing SFX/static assets
   app.use('/sfx', (_req, res) => res.status(404).end());
   app.get('/{*splat}', (req, res, next) => {
-    if (req.path.startsWith('/socket.io') || req.path === '/health') {
+    if (req.path.startsWith('/socket.io') || req.path === '/health' || req.path.startsWith('/api/')) {
       return next();
     }
     res.sendFile(path.join(distDir, 'index.html'));
@@ -81,14 +148,10 @@ const io = new Server(server, {
   },
 });
 
-// Each socket is bound to one room and one member id. Room codes are the only access
-// control: anyone who has the code is trusted with that room's planner and chat.
-const ROOM_RE = /^awr-[A-Z0-9]{12}$/;
 const TYPES = new Set([
   'member:upsert', 'member:patch', 'member:remove', 'stage:set', 'chat:add', 'chat:react',
   'chat:pin', 'typing', 'planner:replace', 'state:request', 'state:snapshot', 'sfx:play', 'rtc:signal',
 ]);
-// Only queue-hand lowering is editable on another peer; prevents teleporting/kicking others.
 const SHARED_FIELDS = new Set(['handRaisedAt']);
 const VALID_SFX = new Set(['clap', 'laugh', 'cricket', 'sadhorn']);
 const MAX_CONNS_PER_IP = 20;
@@ -123,7 +186,6 @@ const isBasicDecision = (d) =>
   isNonEmptyStr(d.authorRole, 80) &&
   Number.isFinite(d.timestamp);
 
-// Guard against undefined === undefined routing private data to unjoined sockets
 const holderOf = (roomId, memberId) => {
   if (!isNonEmptyStr(memberId, 80)) return undefined;
   return [...(rooms.get(roomId) ?? [])]
@@ -131,7 +193,6 @@ const holderOf = (roomId, memberId) => {
     .find((s) => s && s.data.memberId === memberId);
 };
 
-// Use rightmost hop from X-Forwarded-For behind a single reverse proxy (e.g. Render)
 function getClientIp(socket) {
   const xff = socket.handshake.headers['x-forwarded-for'];
   if (typeof xff === 'string' && xff.trim().length > 0) {
@@ -139,6 +200,19 @@ function getClientIp(socket) {
     if (hops.length > 0) return hops[hops.length - 1];
   }
   return String(socket.handshake.address || 'unknown');
+}
+
+function disbandRoom(roomId, reason) {
+  const socketsInRoom = [...(rooms.get(roomId) ?? [])]
+    .map((id) => io.sockets.sockets.get(id))
+    .filter(Boolean);
+  io.to(roomId).emit('room:event', { type: 'meeting:disbanded', reason });
+  for (const s of socketsInRoom) {
+    s.leave(roomId);
+    s.data = {};
+  }
+  rooms.delete(roomId);
+  activeMeetings.delete(roomId);
 }
 
 io.on('connection', (socket) => {
@@ -160,21 +234,110 @@ io.on('connection', (socket) => {
     socket.leave(roomId);
     const set = rooms.get(roomId);
     set?.delete(socket.id);
-    if (set && set.size === 0) rooms.delete(roomId);
+
+    const meeting = activeMeetings.get(roomId);
     if (memberId && !holderOf(roomId, memberId)) {
       io.to(roomId).emit('room:event', { type: 'member:remove', id: memberId });
+
+      // If the host disconnected unexpectedly while others are still in the room,
+      // promote the next active member so the meeting isn't permanently orphaned.
+      if (meeting && meeting.hostMemberId === memberId) {
+        const nextSocket = [...(set ?? [])]
+          .map((id) => io.sockets.sockets.get(id))
+          .find((s) => s && isNonEmptyStr(s.data.memberId, 80));
+        if (nextSocket) {
+          meeting.hostMemberId = nextSocket.data.memberId;
+          meeting.hostClientKey = nextSocket.data.key;
+          io.to(roomId).emit('room:event', {
+            type: 'host:changed',
+            hostMemberId: meeting.hostMemberId,
+          });
+        } else {
+          meeting.hostMemberId = null;
+        }
+      }
+    }
+
+    if (set && set.size === 0) {
+      rooms.delete(roomId);
+      // Clean up empty meeting once its creator/last member leaves
+      activeMeetings.delete(roomId);
     }
     socket.data = {};
   };
 
-  socket.on('room:join', (msg) => {
+  socket.on('room:join', (msg, ack) => {
     const roomId = msg?.roomId;
-    if (typeof roomId !== 'string' || !ROOM_RE.test(roomId)) return;
+    if (typeof roomId !== 'string' || !ROOM_RE.test(roomId)) {
+      ack?.({ ok: false, code: 'invalid_code', message: 'Invalid meeting code.' });
+      socket.emit('room:error', { code: 'invalid_code', message: 'Invalid meeting code.' });
+      return;
+    }
+
+    const meeting = activeMeetings.get(roomId);
+    if (!meeting) {
+      ack?.({ ok: false, code: 'meeting_not_found', message: 'Meeting does not exist.' });
+      socket.emit('room:error', { code: 'meeting_not_found', message: 'Meeting does not exist.' });
+      return;
+    }
+
     leave();
     socket.data = { roomId, key: String(msg.clientKey ?? socket.id).slice(0, 64) };
     socket.join(roomId);
     if (!rooms.has(roomId)) rooms.set(roomId, new Set());
     rooms.get(roomId).add(socket.id);
+
+    ack?.({
+      ok: true,
+      code: meeting.code,
+      hostMemberId: meeting.hostMemberId,
+      isHostClient: meeting.hostClientKey === socket.data.key,
+    });
+    if (meeting.hostMemberId) {
+      socket.emit('room:event', { type: 'host:changed', hostMemberId: meeting.hostMemberId });
+    }
+  });
+
+  socket.on('meeting:disband', (_msg, ack) => {
+    const { roomId, memberId, key } = socket.data;
+    const meeting = roomId ? activeMeetings.get(roomId) : undefined;
+    if (!meeting) {
+      ack?.({ ok: false, message: 'Meeting does not exist.' });
+      return;
+    }
+    const isAuthor =
+      (memberId && meeting.hostMemberId === memberId) ||
+      (!meeting.hostMemberId && meeting.hostClientKey === key);
+    if (!isAuthor) {
+      ack?.({ ok: false, message: 'Only the host can disband this meeting.' });
+      socket.emit('room:error', { code: 'forbidden', message: 'Only the host can disband this meeting.' });
+      return;
+    }
+    disbandRoom(roomId, 'The host disbanded this meeting.');
+    ack?.({ ok: true });
+  });
+
+  socket.on('meeting:transfer-host', (msg, ack) => {
+    const { roomId, memberId } = socket.data;
+    const nextHostId = msg?.newHostMemberId;
+    const meeting = roomId ? activeMeetings.get(roomId) : undefined;
+    if (!meeting || !memberId || meeting.hostMemberId !== memberId) {
+      ack?.({ ok: false, message: 'Only the current host can transfer ownership.' });
+      return;
+    }
+    if (!isNonEmptyStr(nextHostId, 80) || nextHostId === memberId) {
+      ack?.({ ok: false, message: 'Select another participant to become host.' });
+      return;
+    }
+    const targetSocket = holderOf(roomId, nextHostId);
+    if (!targetSocket) {
+      ack?.({ ok: false, message: 'That participant is no longer in the meeting.' });
+      return;
+    }
+    meeting.hostMemberId = nextHostId;
+    meeting.hostClientKey = targetSocket.data.key;
+    io.to(roomId).emit('room:event', { type: 'host:changed', hostMemberId: nextHostId });
+    ack?.({ ok: true, hostMemberId: nextHostId });
   });
 
   socket.on('room:event', (msg) => {
@@ -184,8 +347,9 @@ io.on('connection', (socket) => {
 
     const { roomId, memberId, key } = socket.data;
     const event = msg?.event;
-    // Relay only into the room this socket joined, never one named by the sender.
-    if (!roomId || !isObj(event) || !TYPES.has(event.type)) return;
+    if (!roomId || !activeMeetings.has(roomId) || !isObj(event) || !TYPES.has(event.type)) return;
+
+    const meeting = activeMeetings.get(roomId);
 
     if (event.type === 'member:upsert') {
       const m = event.member;
@@ -200,7 +364,6 @@ io.on('connection', (socket) => {
       ) {
         return;
       }
-      // Prevent one socket from switching memberId repeatedly and flooding ghost avatars
       if (memberId && memberId !== id) {
         socket.emit('room:error', { code: 'identity_locked', message: 'Cannot change member ID mid-session.' });
         return;
@@ -211,6 +374,14 @@ io.on('connection', (socket) => {
         return;
       }
       socket.data.memberId = id;
+
+      // Bind creator's memberId as authoritative Host/Author when they first sit down
+      if (!meeting.hostMemberId && meeting.hostClientKey === key) {
+        meeting.hostMemberId = id;
+        io.to(roomId).emit('room:event', { type: 'host:changed', hostMemberId: id });
+      } else if (meeting.hostMemberId) {
+        socket.emit('room:event', { type: 'host:changed', hostMemberId: meeting.hostMemberId });
+      }
     } else if (!memberId) {
       return;
     } else if (event.type === 'member:remove' && event.id !== memberId) {
@@ -221,7 +392,6 @@ io.on('connection', (socket) => {
     } else if (event.type === 'chat:add') {
       const m = event.message;
       if (!isObj(m) || typeof m.text !== 'string' || m.text.length > 2000) return;
-      // Clients may only emit chat messages as themselves (no forged 'system' messages)
       if (m.senderId !== memberId) return;
     } else if (event.type === 'chat:react') {
       if (event.userId !== memberId || !isNonEmptyStr(event.messageId, 80) || !isNonEmptyStr(event.emoji, 16)) return;
@@ -231,14 +401,12 @@ io.on('connection', (socket) => {
       if (event.userId !== memberId || typeof event.isTyping !== 'boolean') return;
     } else if (event.type === 'planner:replace') {
       if (!isBasicPlanner(event.planner)) return;
-      // Authoritatively stamp server time so fast clocks/malicious clients cannot lock edits
       event.planner = { ...event.planner, updatedAt: now };
     } else if (event.type === 'sfx:play') {
       if (!VALID_SFX.has(event.sfx) || now - lastSfxAt < SFX_COOLDOWN_MS) return;
       lastSfxAt = now;
     }
 
-    // Private messages go strictly to their validated target only.
     if (event.type === 'rtc:signal') {
       if (event.signal?.fromId !== memberId || !isNonEmptyStr(event.signal?.toId, 80)) return;
       holderOf(roomId, event.signal.toId)?.emit('room:event', event);
