@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowLeft, Copy, Lock, Rocket, Sparkles, UserPlus } from 'lucide-react';
+import { ArrowLeft, Copy, Lock, Sparkles, UserPlus } from 'lucide-react';
 import { AVATAR_COLOR_OPTIONS, FOUNDING_TEAM } from '../../data/seed';
 import { loadSavedProfile, useRoomStore } from '../../store/roomStore';
 import type { BadgeId, HairStyle, HeadwearId, OutfitId } from '../../types';
@@ -41,6 +41,8 @@ export function ProfileModal() {
   const isOpen = useRoomStore((s) => s.isProfileModalOpen);
   const hasJoined = useRoomStore((s) => s.hasJoined);
   const meetingCode = useRoomStore((s) => s.meetingCode);
+  const meetingName = useRoomStore((s) => s.meetingName);
+  const isPasswordProtected = useRoomStore((s) => s.isPasswordProtected);
   const members = useRoomStore((s) => s.members);
   const saved = loadSavedProfile();
 
@@ -133,12 +135,16 @@ export function ProfileModal() {
         {/* Header */}
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-400 via-blue-500 to-indigo-500 shadow-lg shadow-sky-500/25">
-              <Rocket className="h-5 w-5 text-white" />
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-white/20 bg-[#fbfaf6] shadow-lg shadow-sky-500/15">
+              <img
+                src="/aerolette-logo.jpeg"
+                alt="Aerolette logo"
+                className="h-full w-full scale-[1.18] object-cover"
+              />
             </div>
-            <div>
-              <h2 className="font-display text-xl font-semibold text-white">
-                Enter Aerolette War Room
+            <div className="min-w-0">
+              <h2 className="font-display truncate text-xl font-semibold text-white">
+                {meetingName || 'Aerolette War Room'}
               </h2>
               <p className="text-xs text-slate-400">
                 1 color per person • Name &amp; color lock once you join
@@ -165,6 +171,12 @@ export function ProfileModal() {
               <p className="font-mono text-sm font-bold tracking-[0.14em] text-white">
                 {meetingCode}
               </p>
+              {isPasswordProtected && (
+                <p className="mt-0.5 flex items-center gap-1 text-[10px] font-medium text-sky-200">
+                  <Lock className="h-3 w-3" />
+                  Password protected
+                </p>
+              )}
             </div>
             <button
               type="button"

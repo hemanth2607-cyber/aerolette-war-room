@@ -25,18 +25,21 @@ class RealtimeManager {
   private listener: ((event: RealtimeEvent) => void) | null = null;
   private statusListener: ((mode: SyncMode, detail: string) => void) | null = null;
   private errorListener: ((err: RoomErrorPayload) => void) | null = null;
+  private password = '';
 
   start(
     roomId: string,
     onEvent: (event: RealtimeEvent) => void,
     onStatus: (mode: SyncMode, detail: string) => void,
     tryServer = false,
-    onError?: (err: RoomErrorPayload) => void
+    onError?: (err: RoomErrorPayload) => void,
+    password = ''
   ): void {
     this.roomId = roomId;
     this.listener = onEvent;
     this.statusListener = onStatus;
     this.errorListener = onError ?? null;
+    this.password = password;
 
     // Only receive BroadcastChannel events when NOT connected to Socket.io (prevents split-brain)
     this.local.connect(
@@ -81,7 +84,8 @@ class RealtimeManager {
       },
       (err) => {
         this.errorListener?.(err);
-      }
+      },
+      this.password
     );
   }
 
@@ -114,7 +118,13 @@ class RealtimeManager {
     return CLIENT_KEY;
   }
 
-  async createMeetingOnServer(): Promise<{ ok: true; code: string } | { ok: false; error: string }> {
+  async createMeetingOnServer(options?: {
+    name?: string;
+    password?: string;
+  }): Promise<
+    | { ok: true; code: string; name: string; hasPassword: boolean }
+    | { ok: false; error: string }
+  > {
     if (!shouldUseRemoteServer()) {
       return { ok: false, error: 'local' };
     }
@@ -122,14 +132,73 @@ class RealtimeManager {
       const res = await fetch(`${DEFAULT_SERVER_URL}/api/meetings`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ clientKey: CLIENT_KEY }),
+        body: JSON.stringify({
+          clientKey: CLIENT_KEY,
+          name: options?.name ?? '',
+          password: options?.password ?? '',
+        }),
       });
       if (!res.ok) return { ok: false, error: 'Could not create meeting on server.' };
-      const data = (await res.json()) as { ok?: boolean; code?: string };
+      const data = (await res.json()) as {
+        ok?: boolean;
+        code?: string;
+        name?: string;
+        hasPassword?: boolean;
+      };
       if (!data.code) return { ok: false, error: 'Invalid response from server.' };
-      return { ok: true, code: data.code };
+      return {
+        ok: true,
+        code: data.code,
+        name: typeof data.name === 'string' ? data.name : 'Aerolette War Room',
+        hasPassword: Boolean(data.hasPassword),
+      };
     } catch {
       return { ok: false, error: 'Could not reach server. Please retry in a moment.' };
+    }
+  }
+
+  async getMeetingInfo(code: string): Promise<{
+    status: 'exists' | 'missing' | 'offline';
+    name: string | null;
+    hasPassword: boolean;
+  }> {
+    if (!shouldUseRemoteServer()) return { status: 'offline', name: null, hasPassword: false };
+    try {
+      const clean = code.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+      const res = await fetch(`${DEFAULT_SERVER_URL}/api/meetings/${encodeURIComponent(clean)}`);
+      if (res.status === 404) return { status: 'missing', name: null, hasPassword: false };
+      if (res.ok) {
+        const data = (await res.json()) as { name?: string; hasPassword?: boolean };
+        return {
+          status: 'exists',
+          name: typeof data.name === 'string' ? data.name : null,
+          hasPassword: Boolean(data.hasPassword),
+        };
+      }
+      return { status: 'offline', name: null, hasPassword: false };
+    } catch {
+      return { status: 'offline', name: null, hasPassword: false };
+    }
+  }
+
+  async verifyMeetingPassword(
+    code: string,
+    password: string
+  ): Promise<'ok' | 'wrong' | 'missing' | 'offline'> {
+    if (!shouldUseRemoteServer()) return 'offline';
+    try {
+      const clean = code.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+      const res = await fetch(`${DEFAULT_SERVER_URL}/api/meetings/${encodeURIComponent(clean)}/verify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password }),
+      });
+      if (res.status === 404) return 'missing';
+      if (res.status === 401) return 'wrong';
+      if (res.ok) return 'ok';
+      return 'offline';
+    } catch {
+      return 'offline';
     }
   }
 

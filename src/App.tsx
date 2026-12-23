@@ -77,6 +77,11 @@ export default function App() {
     if (inviteCode && !useRoomStore.getState().meetingCode) {
       void useRoomStore.getState().joinExistingMeeting(inviteCode).then((res) => {
         if (!res.ok) {
+          if (res.requiresPassword) {
+            // Stay on the home screen and ask for the room password
+            useRoomStore.getState().setPendingJoin({ code: inviteCode, name: res.name ?? null });
+            return;
+          }
           try {
             const clean = new URL(window.location.href);
             clean.searchParams.delete('room');

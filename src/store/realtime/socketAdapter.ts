@@ -24,7 +24,8 @@ export class SocketIoAdapter implements RealtimeAdapter {
     onEvent: (event: RealtimeEvent) => void,
     onStatus?: (mode: SyncMode, detail?: string) => void,
     onConnectError?: () => void,
-    onRoomError?: (err: RoomErrorPayload) => void
+    onRoomError?: (err: RoomErrorPayload) => void,
+    password?: string
   ): void {
     this.disconnect();
     this.roomId = roomId;
@@ -39,7 +40,10 @@ export class SocketIoAdapter implements RealtimeAdapter {
     this.socket = socket;
 
     socket.on('connect', () => {
-      socket.emit('room:join', { roomId, clientKey: CLIENT_KEY }, (ack?: { ok?: boolean; code?: string; message?: string }) => {
+      socket.emit(
+        'room:join',
+        { roomId, clientKey: CLIENT_KEY, password: password ?? '' },
+        (ack?: { ok?: boolean; code?: string; message?: string }) => {
         if (ack && !ack.ok) {
           onRoomError?.({ code: ack.code, message: ack.message });
         }

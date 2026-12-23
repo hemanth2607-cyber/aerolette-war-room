@@ -5,8 +5,8 @@ import {
   Copy,
   Crown,
   Link2,
+  Lock,
   MessageSquare,
-  Rocket,
   Server,
   Users,
   Wifi,
@@ -25,6 +25,8 @@ export function TopBar() {
   const hostMemberId = useRoomStore((s) => s.hostMemberId);
   const isCreatedHost = useRoomStore((s) => s.isCreatedHost);
   const meetingCode = useRoomStore((s) => s.meetingCode);
+  const meetingName = useRoomStore((s) => s.meetingName);
+  const isPasswordProtected = useRoomStore((s) => s.isPasswordProtected);
   const isHost = Boolean(selfId && hostMemberId === selfId) || (!hostMemberId && isCreatedHost);
   const syncMode = useRoomStore((s) => s.syncMode);
   const syncDetail = useRoomStore((s) => s.syncDetail);
@@ -61,12 +63,19 @@ export function TopBar() {
     <header className="relative z-40 flex h-13 shrink-0 items-center justify-between gap-3 border-b border-white/10 bg-[#202431]/95 px-3 backdrop-blur-xl sm:px-4">
       {/* Brand */}
       <div className="flex min-w-0 items-center gap-2.5">
-        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-sky-400 via-blue-500 to-indigo-500 shadow-lg shadow-sky-500/20">
-          <Rocket className="h-4 w-4 text-white" />
+        <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-white/25 bg-[#fbfaf6] shadow-lg shadow-sky-500/10">
+          <img
+            src="/aerolette-logo.jpeg"
+            alt="Aerolette logo"
+            className="h-full w-full scale-[1.18] object-cover"
+          />
         </div>
         <div className="min-w-0 leading-tight">
-          <h1 className="font-display truncate text-sm font-semibold tracking-wide text-white">
-            Aerolette War Room
+          <h1 className="font-display flex items-center gap-1.5 truncate text-sm font-semibold tracking-wide text-white">
+            <span className="truncate">{meetingName || 'Aerolette War Room'}</span>
+            {isPasswordProtected && (
+              <Lock className="h-3 w-3 shrink-0 text-sky-300" aria-label="Password protected room" />
+            )}
           </h1>
           <p className="hidden truncate text-[10px] text-slate-400 sm:block">
             Aerolette Groups • Spatial HQ

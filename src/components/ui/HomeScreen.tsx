@@ -1,14 +1,18 @@
 import { useEffect, useState } from 'react';
 import {
   AlertCircle,
+  ArrowRight,
   Crown,
+  Eye,
+  EyeOff,
+  KeyRound,
   Loader2,
   Lock,
   Plus,
-  Rocket,
   ShieldCheck,
   Sparkles,
   Video,
+  X,
 } from 'lucide-react';
 import { useRoomStore } from '../../store/roomStore';
 import { shouldUseRemoteServer } from '../../store/realtime/manager';
@@ -35,13 +39,314 @@ function formatLiveClock(date: Date): string {
   return `${time} • ${day}`;
 }
 
+/* ---------------- Create Room Popup ---------------- */
+
+function CreateRoomModal({ onClose }: { onClose: () => void }) {
+  const [name, setName] = useState('');
+  const [usePassword, setUsePassword] = useState(false);
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [isCreating, setIsCreating] = useState(false);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = name.trim();
+    if (!cleanName) {
+      setError('Enter a name for the room.');
+      return;
+    }
+    if (usePassword && password.length < 4) {
+      setError('Password must be at least 4 characters.');
+      return;
+    }
+    setError(null);
+    setIsCreating(true);
+    try {
+      const res = await useRoomStore.getState().createMeeting({
+        name: cleanName,
+        password: usePassword ? password : '',
+      });
+      if (!res.ok) {
+        setError(res.error || 'Could not create the room.');
+        return;
+      }
+      onClose();
+    } finally {
+      setIsCreating(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0e2e33]/45 p-4 backdrop-blur-sm">
+      <div className="animate-float-in relative w-full max-w-md rounded-3xl border border-[#dbe8e5] bg-white p-6 shadow-[0_28px_70px_rgba(14,46,51,0.25)]">
+        <button
+          type="button"
+          onClick={onClose}
+          disabled={isCreating}
+          title="Close"
+          className="absolute top-4 right-4 rounded-full p-1.5 text-[#7b9497] transition hover:bg-[#eef5f4] hover:text-[#0e2e33]"
+        >
+          <X className="h-4 w-4" />
+        </button>
+
+        <div className="flex items-center gap-3">
+          <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#e7f5f2] text-[#0f9d8f]">
+            <Plus className="h-5 w-5" strokeWidth={2.4} />
+          </div>
+          <div>
+            <h2 className="text-lg font-bold tracking-tight text-[#0e2e33]">Create a New Room</h2>
+            <p className="text-xs text-[#5c7478]">Give your war room a name. Add a password if you need privacy.</p>
+          </div>
+        </div>
+
+        <form onSubmit={(e) => void handleSubmit(e)} className="mt-5 space-y-4">
+          <label className="block">
+            <span className="text-[11px] font-semibold tracking-wide text-[#35555a] uppercase">
+              Room Name
+            </span>
+            <input
+              type="text"
+              autoFocus
+              required
+              maxLength={40}
+              value={name}
+              onChange={(e) => {
+                setName(e.target.value);
+                if (error) setError(null);
+              }}
+              placeholder="e.g. Aerolette Weekly Sync"
+              className="mt-1.5 h-11 w-full rounded-xl border border-[#dbe8e5] bg-[#f7faf9] px-3.5 text-sm font-medium text-[#0e2e33] placeholder:text-[#94a9ac] focus:border-[#0f9d8f] focus:bg-white focus:ring-2 focus:ring-[#0f9d8f]/15 focus:outline-none"
+            />
+          </label>
+
+          <div className="rounded-2xl border border-[#dbe8e5] bg-[#f7faf9] p-3.5">
+            <label className="flex cursor-pointer items-center justify-between gap-3">
+              <span className="flex items-center gap-2">
+                <Lock className="h-4 w-4 text-[#0f9d8f]" />
+                <span className="text-sm font-semibold text-[#0e2e33]">Add a password (optional)</span>
+              </span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={usePassword}
+                onClick={() => {
+                  setUsePassword((v) => !v);
+                  setError(null);
+                }}
+                className={`relative h-6 w-11 shrink-0 rounded-full transition ${
+                  usePassword ? 'bg-[#0f9d8f]' : 'bg-[#c9d9d7]'
+                }`}
+              >
+                <span
+                  className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${
+                    usePassword ? 'left-[22px]' : 'left-0.5'
+                  }`}
+                />
+              </button>
+            </label>
+
+            {usePassword && (
+              <div className="relative mt-3">
+                <KeyRound className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#7b9497]" />
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  value={password}
+                  maxLength={64}
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    if (error) setError(null);
+                  }}
+                  placeholder="Enter room password (min 4 characters)"
+                  autoComplete="new-password"
+                  className="h-11 w-full rounded-xl border border-[#dbe8e5] bg-white pr-11 pl-10 text-sm font-medium text-[#0e2e33] placeholder:text-[#94a9ac] focus:border-[#0f9d8f] focus:ring-2 focus:ring-[#0f9d8f]/15 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  title={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute top-1/2 right-3 -translate-y-1/2 rounded-lg p-1 text-[#7b9497] hover:text-[#0e2e33]"
+                >
+                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+            )}
+            <p className="mt-2 text-[11px] text-[#5c7478]">
+              {usePassword
+                ? 'People must enter this password before they can join the room.'
+                : 'Anyone with the room code can join.'}
+            </p>
+          </div>
+
+          {error && (
+            <div className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-medium text-rose-700">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          <div className="flex items-center justify-end gap-2 pt-1">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={isCreating}
+              className="h-11 rounded-xl border border-[#dbe8e5] bg-white px-5 text-sm font-semibold text-[#35555a] transition hover:bg-[#f1f7f6] disabled:opacity-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={isCreating || !name.trim()}
+              className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[#0f9d8f] px-6 text-sm font-bold text-white shadow-lg shadow-[#0f9d8f]/25 transition hover:bg-[#0c877b] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {isCreating ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowRight className="h-4 w-4" />}
+              <span>{isCreating ? 'Creating…' : 'Create Room'}</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- Join Password Popup ---------------- */
+
+function JoinPasswordModal({
+  code,
+  roomName,
+  onClose,
+}: {
+  code: string;
+  roomName: string | null;
+  onClose: () => void;
+}) {
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [isJoining, setIsJoining] = useState(false);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!password) {
+      setError('Enter the room password.');
+      return;
+    }
+    setError(null);
+    setIsJoining(true);
+    try {
+      const res = await useRoomStore.getState().joinExistingMeeting(code, password);
+      if (!res.ok) {
+        setError(res.error || 'Could not join the room.');
+        return;
+      }
+      onClose();
+    } finally {
+      setIsJoining(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0e2e33]/45 p-4 backdrop-blur-sm">
+      <div className="animate-float-in relative w-full max-w-md rounded-3xl border border-[#dbe8e5] bg-white p-6 shadow-[0_28px_70px_rgba(14,46,51,0.25)]">
+        <button
+          type="button"
+          onClick={onClose}
+          disabled={isJoining}
+          title="Close"
+          className="absolute top-4 right-4 rounded-full p-1.5 text-[#7b9497] transition hover:bg-[#eef5f4] hover:text-[#0e2e33]"
+        >
+          <X className="h-4 w-4" />
+        </button>
+
+        <div className="flex items-center gap-3">
+          <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#e7f5f2] text-[#0f9d8f]">
+            <Lock className="h-5 w-5" />
+          </div>
+          <div className="min-w-0">
+            <h2 className="truncate text-lg font-bold tracking-tight text-[#0e2e33]">
+              {roomName ? roomName : 'Private Room'}
+            </h2>
+            <p className="text-xs text-[#5c7478]">
+              This room is password protected. Enter the password to join.
+            </p>
+          </div>
+        </div>
+
+        <div className="mt-4 flex items-center justify-between rounded-xl border border-[#dbe8e5] bg-[#f7faf9] px-3.5 py-2">
+          <span className="text-[10px] font-semibold tracking-wider text-[#5c7478] uppercase">
+            Room Code
+          </span>
+          <span className="font-mono text-xs font-bold tracking-[0.12em] text-[#0e2e33]">{code}</span>
+        </div>
+
+        <form onSubmit={(e) => void handleSubmit(e)} className="mt-4 space-y-3">
+          <div className="relative">
+            <KeyRound className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#7b9497]" />
+            <input
+              type={showPassword ? 'text' : 'password'}
+              autoFocus
+              value={password}
+              maxLength={64}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                if (error) setError(null);
+              }}
+              placeholder="Enter room password"
+              autoComplete="off"
+              className="h-11 w-full rounded-xl border border-[#dbe8e5] bg-[#f7faf9] pr-11 pl-10 text-sm font-medium text-[#0e2e33] placeholder:text-[#94a9ac] focus:border-[#0f9d8f] focus:bg-white focus:ring-2 focus:ring-[#0f9d8f]/15 focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword((v) => !v)}
+              title={showPassword ? 'Hide password' : 'Show password'}
+              className="absolute top-1/2 right-3 -translate-y-1/2 rounded-lg p-1 text-[#7b9497] hover:text-[#0e2e33]"
+            >
+              {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+            </button>
+          </div>
+
+          {error && (
+            <div className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-medium text-rose-700">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          <div className="flex items-center justify-end gap-2 pt-1">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={isJoining}
+              className="h-11 rounded-xl border border-[#dbe8e5] bg-white px-5 text-sm font-semibold text-[#35555a] transition hover:bg-[#f1f7f6] disabled:opacity-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={isJoining || !password}
+              className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[#0f9d8f] px-6 text-sm font-bold text-white shadow-lg shadow-[#0f9d8f]/25 transition hover:bg-[#0c877b] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {isJoining ? <Loader2 className="h-4 w-4 animate-spin" /> : <Lock className="h-4 w-4" />}
+              <span>{isJoining ? 'Joining…' : 'Unlock & Join'}</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- Home Screen ---------------- */
+
 export function HomeScreen() {
   const [codeInput, setCodeInput] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [isCreating, setIsCreating] = useState(false);
   const [isJoining, setIsJoining] = useState(false);
+  const [showCreate, setShowCreate] = useState(false);
   const [slideIdx, setSlideIdx] = useState(0);
   const [clockText, setClockText] = useState(() => formatLiveClock(new Date()));
+
+  const pendingJoin = useRoomStore((s) => s.pendingJoin);
 
   useEffect(() => {
     const id = window.setInterval(() => setClockText(formatLiveClock(new Date())), 30_000);
@@ -56,19 +361,6 @@ export function HomeScreen() {
     return () => window.clearInterval(id);
   }, []);
 
-  const handleStartMeeting = async () => {
-    setError(null);
-    setIsCreating(true);
-    try {
-      const res = await useRoomStore.getState().createMeeting();
-      if (!res.ok) {
-        setError(res.error || 'Could not start a new meeting.');
-      }
-    } finally {
-      setIsCreating(false);
-    }
-  };
-
   const handleJoinMeeting = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isValidMeetingCode(codeInput)) {
@@ -78,8 +370,13 @@ export function HomeScreen() {
     setError(null);
     setIsJoining(true);
     try {
-      const res = await useRoomStore.getState().joinExistingMeeting(codeInput);
+      const formatted = formatMeetingCode(codeInput);
+      const res = await useRoomStore.getState().joinExistingMeeting(formatted);
       if (!res.ok) {
+        if (res.requiresPassword) {
+          useRoomStore.getState().setPendingJoin({ code: formatted, name: res.name ?? null });
+          return;
+        }
         setError(res.error || 'Meeting does not exist.');
       }
     } finally {
@@ -92,71 +389,85 @@ export function HomeScreen() {
     if (error) setError(null);
   };
 
+  const closePasswordPrompt = () => {
+    useRoomStore.getState().setPendingJoin(null);
+    try {
+      const clean = new URL(window.location.href);
+      clean.searchParams.delete('room');
+      window.history.replaceState(null, '', clean.toString());
+    } catch {
+      // ignore
+    }
+  };
+
   const activeSlide = SHOWCASE_SLIDES[slideIdx];
   const remoteConfigured = shouldUseRemoteServer();
 
   return (
-    <div className="war-scroll relative flex h-screen w-screen flex-col overflow-y-auto bg-[#1c202c] text-[#f8fafc]">
-      {/* Subtle ambient sky-blue & soft indigo studio glows (Stitch design system) */}
+    <div className="war-scroll relative flex h-screen w-screen flex-col overflow-y-auto bg-[#f7faf9] text-[#0e2e33]">
+      {/* Soft clinical mint ambience */}
       <div className="pointer-events-none fixed inset-0 overflow-hidden">
-        <div className="absolute -top-40 left-1/4 h-[520px] w-[620px] rounded-full bg-[#65b5ff]/10 blur-[140px]" />
-        <div className="absolute right-0 -bottom-32 h-[440px] w-[540px] rounded-full bg-[#818cf8]/10 blur-[140px]" />
+        <div className="absolute -top-48 right-[-10%] h-[560px] w-[640px] rounded-full bg-[#b9e7df]/40 blur-[150px]" />
+        <div className="absolute -bottom-40 left-[-8%] h-[420px] w-[520px] rounded-full bg-[#d7efe9]/50 blur-[140px]" />
       </div>
 
-      {/* Minimal Top Bar */}
+      {/* Top Bar */}
       <header className="relative z-10 mx-auto flex w-full max-w-7xl items-center justify-between gap-4 px-6 py-5 lg:px-10">
         <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-gradient-to-br from-[#65b5ff] via-blue-500 to-indigo-500 shadow-lg shadow-[#65b5ff]/20">
-            <Rocket className="h-5 w-5 text-white" />
+          <div className="flex h-12 w-12 items-center justify-center overflow-hidden rounded-2xl border border-[#dbe8e5] bg-[#fbfaf6] shadow-sm">
+            <img
+              src="/aerolette-logo.jpeg"
+              alt="Aerolette logo"
+              className="h-full w-full scale-[1.18] object-cover"
+            />
           </div>
           <div className="leading-tight">
-            <span className="font-display block text-base font-semibold tracking-tight text-white">
-              Aerolette War Room
+            <span className="block text-base font-bold tracking-tight text-[#0e2e33]">
+              War Room
             </span>
-            <span className="block text-[11px] font-medium text-slate-400">
+            <span className="block text-[11px] font-medium tracking-[0.14em] text-[#5c7478] uppercase">
               Aerolette Groups
             </span>
           </div>
         </div>
 
         <div className="flex items-center gap-3">
-          <span className="hidden text-xs font-medium text-slate-300 md:inline">
-            {clockText}
-          </span>
-          <span className="hidden rounded-full border border-white/10 bg-[#262b3b]/80 px-3 py-1 text-[11px] font-medium text-slate-200 backdrop-blur-md sm:inline-flex">
+          <span className="hidden text-xs font-medium text-[#5c7478] md:inline">{clockText}</span>
+          <span className="hidden rounded-full border border-[#dbe8e5] bg-white/80 px-3 py-1 text-[11px] font-semibold text-[#35555a] backdrop-blur-md sm:inline-flex">
             Desktop HQ
           </span>
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#57d1a5]/25 bg-[#57d1a5]/10 px-3 py-1 text-[11px] font-semibold text-[#8cf0ca]">
-            <span className="h-1.5 w-1.5 rounded-full bg-[#57d1a5]" />
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#bfe3db] bg-[#e7f5f2] px-3 py-1 text-[11px] font-semibold text-[#0c7f74]">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#0f9d8f]" />
             {remoteConfigured ? 'Sync Ready' : 'Local Ready'}
           </span>
         </div>
       </header>
 
-      {/* Main Centered 2-Column Google Meet / Zoom Hero */}
+      {/* Main Hero */}
       <main className="relative z-10 mx-auto grid w-full max-w-7xl flex-1 grid-cols-1 items-center gap-12 px-6 py-8 lg:grid-cols-12 lg:gap-10 lg:px-10 lg:py-4">
-        {/* Left Column: Action Panel */}
+        {/* Left Column */}
         <section className="flex flex-col items-start lg:col-span-6">
-          <h1 className="font-display text-4xl leading-[1.12] font-bold tracking-[-0.02em] text-white sm:text-5xl">
-            Spatial meetings for Aerolette Groups.
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#bfe3db] bg-white px-3 py-1 text-[11px] font-semibold tracking-wide text-[#0c7f74] shadow-sm">
+            <Sparkles className="h-3 w-3 text-[#0f9d8f]" />
+            Private 3D meeting space
+          </span>
+
+          <h1 className="mt-5 text-4xl leading-[1.1] font-bold tracking-[-0.025em] text-[#0e2e33] sm:text-5xl">
+            Structured, private rooms for your team to meet and plan.
           </h1>
-          <p className="mt-4 max-w-lg text-base leading-relaxed text-slate-400">
-            Walk into your 3D war room, talk in real time, and edit the startup roadmap together on the live whiteboard.
+          <p className="mt-4 max-w-lg text-base leading-relaxed text-[#5c7478]">
+            Create a named war room, protect it with a password if you need privacy, walk into the 3D room, and edit the startup roadmap together on the live whiteboard.
           </p>
 
-          {/* Primary Action Row (Start + Code Input + Join) */}
+          {/* Action Row */}
           <div className="mt-8 flex w-full flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
             <button
-              onClick={() => void handleStartMeeting()}
-              disabled={isCreating || isJoining}
-              className="inline-flex h-12 shrink-0 items-center justify-center gap-2 rounded-full bg-[#65b5ff] px-6 text-sm font-bold text-[#1c202c] shadow-lg shadow-[#65b5ff]/20 transition hover:bg-[#82c4ff] active:scale-[0.98] disabled:opacity-60"
+              onClick={() => setShowCreate(true)}
+              disabled={isJoining}
+              className="inline-flex h-12 shrink-0 items-center justify-center gap-2 rounded-xl bg-[#0f9d8f] px-6 text-sm font-bold text-white shadow-lg shadow-[#0f9d8f]/25 transition hover:bg-[#0c877b] active:scale-[0.98] disabled:opacity-60"
             >
-              {isCreating ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Plus className="h-4 w-4 stroke-[2.6]" />
-              )}
-              <span>{isCreating ? 'Creating…' : 'Start a Meeting'}</span>
+              <Plus className="h-4 w-4 stroke-[2.6]" />
+              <span>Create a Room</span>
             </button>
 
             <form
@@ -164,7 +475,7 @@ export function HomeScreen() {
               className="flex min-w-0 flex-1 items-center gap-2"
             >
               <div className="relative min-w-0 flex-1">
-                <Video className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <Video className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#7b9497]" />
                 <input
                   type="text"
                   value={codeInput}
@@ -172,18 +483,18 @@ export function HomeScreen() {
                   placeholder="Enter 12-char code (XXXX-XXXX-XXXX)"
                   autoComplete="off"
                   spellCheck={false}
-                  className={`h-12 w-full rounded-full border bg-[#141722] pr-4 pl-10 font-mono text-xs font-semibold tracking-[0.08em] text-white placeholder:font-sans placeholder:text-xs placeholder:font-normal placeholder:tracking-normal placeholder:text-slate-500 focus:outline-none focus:ring-2 ${
+                  className={`h-12 w-full rounded-xl border bg-white pr-4 pl-10 font-mono text-xs font-semibold tracking-[0.08em] text-[#0e2e33] placeholder:font-sans placeholder:text-xs placeholder:font-normal placeholder:tracking-normal placeholder:text-[#94a9ac] focus:outline-none focus:ring-2 ${
                     error
-                      ? 'border-rose-400/70 focus:border-rose-400 focus:ring-rose-400/20'
-                      : 'border-white/12 focus:border-[#65b5ff] focus:ring-[#65b5ff]/20'
+                      ? 'border-rose-300 focus:border-rose-400 focus:ring-rose-400/15'
+                      : 'border-[#dbe8e5] focus:border-[#0f9d8f] focus:ring-[#0f9d8f]/15'
                   }`}
                 />
               </div>
 
               <button
                 type="submit"
-                disabled={!isValidMeetingCode(codeInput) || isJoining || isCreating}
-                className="inline-flex h-12 shrink-0 items-center justify-center gap-1.5 rounded-full border border-white/12 bg-[#262b3b] px-5 text-sm font-semibold text-white transition hover:border-[#65b5ff]/50 hover:bg-[#2f3549] disabled:cursor-not-allowed disabled:opacity-45"
+                disabled={!isValidMeetingCode(codeInput) || isJoining}
+                className="inline-flex h-12 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[#0e2e33] bg-white px-5 text-sm font-semibold text-[#0e2e33] transition hover:bg-[#0e2e33] hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
               >
                 {isJoining && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 <span>Join</span>
@@ -191,70 +502,71 @@ export function HomeScreen() {
             </form>
           </div>
 
-          {/* Inline Validation Error (e.g. "Meeting does not exist.") */}
+          {/* Error */}
           {error && (
-            <div className="mt-3 flex items-center gap-2 rounded-xl border border-rose-400/30 bg-rose-500/10 px-3.5 py-2 text-xs font-medium text-rose-200">
-              <AlertCircle className="h-4 w-4 shrink-0 text-rose-300" />
+            <div className="mt-3 flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-medium text-rose-700">
+              <AlertCircle className="h-4 w-4 shrink-0" />
               <span>{error}</span>
             </div>
           )}
 
-          {/* Divider */}
-          <div className="my-7 h-px w-full bg-white/10" />
-
-          {/* Helper text + Compact Feature Badges */}
-          <p className="text-xs text-slate-400">
-            Only active meetings created by a host can be joined. Enter a valid 12-character code to connect.
-          </p>
-
-          <div className="mt-4 flex flex-wrap gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-[#262b3b]/80 px-3 py-1.5 text-[11px] font-medium text-slate-200">
-              <Crown className="h-3.5 w-3.5 text-amber-300" />
-              Host Controls &amp; Disband
-            </span>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-[#262b3b]/80 px-3 py-1.5 text-[11px] font-medium text-slate-200">
-              <Lock className="h-3.5 w-3.5 text-[#65b5ff]" />
-              12-Char Private Codes
-            </span>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-[#262b3b]/80 px-3 py-1.5 text-[11px] font-medium text-slate-200">
-              <ShieldCheck className="h-3.5 w-3.5 text-[#57d1a5]" />
-              Live Whiteboard Planner
-            </span>
+          {/* Structured Feature Cards */}
+          <div className="mt-9 grid w-full grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="rounded-2xl border border-[#dbe8e5] bg-white p-4 shadow-[0_2px_10px_rgba(14,46,51,0.04)]">
+              <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#e7f5f2] text-[#0f9d8f]">
+                <Crown className="h-4 w-4" />
+              </div>
+              <p className="mt-3 text-xs font-bold text-[#0e2e33]">Host controls</p>
+              <p className="mt-1 text-[11px] leading-relaxed text-[#5c7478]">
+                Transfer author rights or disband the room cleanly.
+              </p>
+            </div>
+            <div className="rounded-2xl border border-[#dbe8e5] bg-white p-4 shadow-[0_2px_10px_rgba(14,46,51,0.04)]">
+              <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#e7f5f2] text-[#0f9d8f]">
+                <Lock className="h-4 w-4" />
+              </div>
+              <p className="mt-3 text-xs font-bold text-[#0e2e33]">Named &amp; private rooms</p>
+              <p className="mt-1 text-[11px] leading-relaxed text-[#5c7478]">
+                Give each room a name and add an optional password.
+              </p>
+            </div>
+            <div className="rounded-2xl border border-[#dbe8e5] bg-white p-4 shadow-[0_2px_10px_rgba(14,46,51,0.04)]">
+              <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#e7f5f2] text-[#0f9d8f]">
+                <ShieldCheck className="h-4 w-4" />
+              </div>
+              <p className="mt-3 text-xs font-bold text-[#0e2e33]">Live whiteboard planner</p>
+              <p className="mt-1 text-[11px] leading-relaxed text-[#5c7478]">
+                Edit the roadmap, pipeline and tasks together.
+              </p>
+            </div>
           </div>
         </section>
 
-        {/* Right Column: Elevated Stitch Showcase Card */}
+        {/* Right Column: Preview Card */}
         <section className="flex flex-col items-center lg:col-span-6">
-          <div className="relative w-full max-w-[580px] overflow-hidden rounded-3xl border border-white/10 bg-[#262b3b] shadow-[0_24px_60px_rgba(0,0,0,0.38)]">
-            <div className="relative aspect-[4/3] w-full overflow-hidden">
+          <div className="relative w-full max-w-[580px] overflow-hidden rounded-3xl border border-[#dbe8e5] bg-white p-2 shadow-[0_24px_60px_rgba(14,46,51,0.12)]">
+            <div className="relative aspect-[4/3] w-full overflow-hidden rounded-[20px]">
               <img
                 src="/home-room-preview.jpg"
                 alt="Aerolette War Room 3D isometric conference room preview"
                 className="h-full w-full object-cover transition duration-700 hover:scale-[1.02]"
               />
-              {/* Subtle vignette bottom gradient */}
-              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-[#1c202c]/70 to-transparent" />
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-[#0e2e33]/55 to-transparent" />
 
-              {/* Overlaid floating glass pills */}
-              <div className="absolute top-4 left-4 inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-[#1c202c]/75 px-3 py-1 text-[11px] font-semibold text-white backdrop-blur-md">
-                <Sparkles className="h-3 w-3 text-[#65b5ff]" />
+              <div className="absolute top-4 left-4 inline-flex items-center gap-1.5 rounded-full border border-white/40 bg-white/90 px-3 py-1 text-[11px] font-semibold text-[#0e2e33] backdrop-blur-md">
+                <Sparkles className="h-3 w-3 text-[#0f9d8f]" />
                 3D Spatial Room
               </div>
-              <div className="absolute bottom-4 right-4 inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-[#1c202c]/75 px-3 py-1 text-[11px] font-medium text-slate-100 backdrop-blur-md">
-                <span className="h-1.5 w-1.5 rounded-full bg-[#57d1a5]" />
+              <div className="absolute right-4 bottom-4 inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-[#0e2e33]/70 px-3 py-1 text-[11px] font-medium text-white backdrop-blur-md">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#5fe0cd]" />
                 10 Seats • Voice &amp; Chat
               </div>
             </div>
           </div>
 
-          {/* Caption + 3-dot carousel */}
           <div className="mt-5 max-w-md text-center">
-            <h2 className="font-display text-base font-semibold text-white">
-              {activeSlide.title}
-            </h2>
-            <p className="mt-1 text-xs leading-relaxed text-slate-400">
-              {activeSlide.body}
-            </p>
+            <h2 className="text-base font-bold text-[#0e2e33]">{activeSlide.title}</h2>
+            <p className="mt-1 text-xs leading-relaxed text-[#5c7478]">{activeSlide.body}</p>
             <div className="mt-3 flex items-center justify-center gap-2">
               {SHOWCASE_SLIDES.map((s, idx) => (
                 <button
@@ -263,8 +575,8 @@ export function HomeScreen() {
                   aria-label={s.title}
                   className={`h-1.5 rounded-full transition-all ${
                     idx === slideIdx
-                      ? 'w-6 bg-[#65b5ff]'
-                      : 'w-1.5 bg-white/25 hover:bg-white/45'
+                      ? 'w-6 bg-[#0f9d8f]'
+                      : 'w-1.5 bg-[#c9d9d7] hover:bg-[#9fbab7]'
                   }`}
                 />
               ))}
@@ -273,10 +585,22 @@ export function HomeScreen() {
         </section>
       </main>
 
-      {/* Minimal Footer */}
-      <footer className="relative z-10 mx-auto w-full max-w-7xl px-6 py-4 text-center text-[11px] text-slate-500 lg:px-10">
+      {/* Footer */}
+      <footer className="relative z-10 mx-auto w-full max-w-7xl px-6 py-4 text-center text-[11px] text-[#7b9497] lg:px-10">
         Aerolette Groups • Desktop &amp; laptop browsers only
       </footer>
+
+      {/* Create Room Popup */}
+      {showCreate && <CreateRoomModal onClose={() => setShowCreate(false)} />}
+
+      {/* Password Prompt for Protected Rooms */}
+      {pendingJoin && (
+        <JoinPasswordModal
+          code={pendingJoin.code}
+          roomName={pendingJoin.name}
+          onClose={closePasswordPrompt}
+        />
+      )}
     </div>
   );
 }

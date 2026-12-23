@@ -68,18 +68,46 @@ function normalizeCode(input) {
 // Authoritative in-memory meeting registry:
 // A meeting code ONLY exists if a host created it and has not disbanded it.
 const rooms = new Map(); // roomId -> Set<socketId>
-const activeMeetings = new Map(); // roomId -> { roomId, code, hostClientKey, hostMemberId, createdAt }
+const activeMeetings = new Map(); // roomId -> { roomId, code, name, passwordRecord, hostClientKey, hostMemberId, createdAt }
 
-function ensureUniqueMeeting(clientKey) {
+function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(String(password), salt, 32).toString('hex');
+  return { salt, hash };
+}
+
+function matchesPassword(password, record) {
+  if (!record?.salt || !record?.hash) return true;
+  try {
+    const attempt = crypto.scryptSync(String(password ?? ''), record.salt, 32);
+    const stored = Buffer.from(record.hash, 'hex');
+    return attempt.length === stored.length && crypto.timingSafeEqual(attempt, stored);
+  } catch {
+    return false;
+  }
+}
+
+function cleanRoomName(name) {
+  return typeof name === 'string' ? name.trim().replace(/\s+/g, ' ').slice(0, 40) : '';
+}
+
+function cleanPassword(password) {
+  return typeof password === 'string' ? password.slice(0, 64) : '';
+}
+
+function ensureUniqueMeeting(clientKey, name, password) {
   let code = generateFormattedCode();
   let roomId = `awr-${normalizeCode(code)}`;
   while (activeMeetings.has(roomId)) {
     code = generateFormattedCode();
     roomId = `awr-${normalizeCode(code)}`;
   }
+  const rawPassword = cleanPassword(password);
   const meeting = {
     roomId,
     code,
+    name: cleanRoomName(name) || 'Aerolette War Room',
+    passwordRecord: rawPassword ? hashPassword(rawPassword) : null,
     hostClientKey: String(clientKey || '').slice(0, 64),
     hostMemberId: null,
     createdAt: Date.now(),
@@ -99,11 +127,13 @@ app.get('/health', (_req, res) => {
 
 app.post('/api/meetings', (req, res) => {
   const clientKey = typeof req.body?.clientKey === 'string' ? req.body.clientKey : crypto.randomUUID();
-  const meeting = ensureUniqueMeeting(clientKey);
+  const meeting = ensureUniqueMeeting(clientKey, req.body?.name, req.body?.password);
   res.status(201).json({
     ok: true,
     code: meeting.code,
     roomId: meeting.roomId,
+    name: meeting.name,
+    hasPassword: Boolean(meeting.passwordRecord),
     createdAt: meeting.createdAt,
   });
 });
@@ -122,9 +152,26 @@ app.get('/api/meetings/:code', (req, res) => {
     exists: true,
     code: meeting.code,
     roomId: meeting.roomId,
+    name: meeting.name,
+    hasPassword: Boolean(meeting.passwordRecord),
     hostMemberId: meeting.hostMemberId,
     memberCount,
   });
+});
+
+app.post('/api/meetings/:code/verify', (req, res) => {
+  const clean = normalizeCode(req.params.code);
+  const roomId = `awr-${clean}`;
+  const meeting = clean.length === 12 ? activeMeetings.get(roomId) : undefined;
+  if (!meeting) {
+    res.status(404).json({ ok: false, exists: false, error: 'Meeting does not exist.' });
+    return;
+  }
+  if (!matchesPassword(req.body?.password, meeting.passwordRecord)) {
+    res.status(401).json({ ok: false, wrongPassword: true, error: 'Incorrect password.' });
+    return;
+  }
+  res.json({ ok: true, name: meeting.name, hasPassword: Boolean(meeting.passwordRecord) });
 });
 
 // Serve the built frontend directly so ONE port/link handles both UI + multiplayer + WebRTC
@@ -278,6 +325,11 @@ io.on('connection', (socket) => {
     if (!meeting) {
       ack?.({ ok: false, code: 'meeting_not_found', message: 'Meeting does not exist.' });
       socket.emit('room:error', { code: 'meeting_not_found', message: 'Meeting does not exist.' });
+      return;
+    }
+    if (meeting.passwordRecord && !matchesPassword(msg?.password, meeting.passwordRecord)) {
+      ack?.({ ok: false, code: 'wrong_password', message: 'Incorrect password.' });
+      socket.emit('room:error', { code: 'wrong_password', message: 'Incorrect password.' });
       return;
     }
 

@@ -37,21 +37,29 @@ import { realtimeManager } from './realtime/manager';
 
 const CHAT_STORAGE_KEY_PREFIX = 'awr:chat:v2:';
 let chatStorageKey = 'awr:chat:v2';
+let activeMeetingPassword = '';
 const PROFILE_STORAGE_KEY = 'awr:profile:v1';
 const NAMETAGS_STORAGE_KEY = 'awr:nametags:v1';
 const LOCAL_MEETINGS_KEY = 'awr:active-meetings:v1';
 
-function loadLocalMeetings(): Record<string, { createdAt: number; hostMemberId: string | null }> {
+interface LocalMeetingRecord {
+  createdAt: number;
+  hostMemberId: string | null;
+  name?: string;
+  password?: string;
+}
+
+function loadLocalMeetings(): Record<string, LocalMeetingRecord> {
   try {
     const raw = localStorage.getItem(LOCAL_MEETINGS_KEY);
-    if (raw) return JSON.parse(raw) as Record<string, { createdAt: number; hostMemberId: string | null }>;
+    if (raw) return JSON.parse(raw) as Record<string, LocalMeetingRecord>;
   } catch {
     // ignore
   }
   return {};
 }
 
-function saveLocalMeetings(map: Record<string, { createdAt: number; hostMemberId: string | null }>): void {
+function saveLocalMeetings(map: Record<string, LocalMeetingRecord>): void {
   try {
     localStorage.setItem(LOCAL_MEETINGS_KEY, JSON.stringify(map));
   } catch {
@@ -170,6 +178,9 @@ function saveProfile(profile: UserProfileChoice): void {
 interface RoomStoreState {
   roomId: string;
   meetingCode: string | null;
+  meetingName: string | null;
+  isPasswordProtected: boolean;
+  pendingJoin: { code: string; name: string | null } | null;
   isCreatedHost: boolean;
   hostMemberId: string | null;
   isHostExitModalOpen: boolean;
@@ -199,9 +210,20 @@ interface RoomStoreState {
   toasts: ToastItem[];
 
   // Actions
-  createMeeting: () => Promise<{ ok: boolean; error?: string }>;
-  joinExistingMeeting: (code: string) => Promise<{ ok: boolean; error?: string }>;
-  enterMeetingRoom: (code: string, isHost: boolean) => void;
+  createMeeting: (options?: {
+    name?: string;
+    password?: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  joinExistingMeeting: (
+    code: string,
+    password?: string
+  ) => Promise<{ ok: boolean; error?: string; requiresPassword?: boolean; name?: string | null }>;
+  enterMeetingRoom: (
+    code: string,
+    isHost: boolean,
+    meta?: { name?: string | null; hasPassword?: boolean; password?: string }
+  ) => void;
+  setPendingJoin: (pending: { code: string; name: string | null } | null) => void;
   joinAsProfile: (profile: UserProfileChoice) => void;
   requestLeaveConference: () => void;
   setHostExitModalOpen: (open: boolean) => void;
@@ -283,6 +305,9 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
   return {
     roomId: ROOM_ID,
     meetingCode: null,
+    meetingName: null,
+    isPasswordProtected: false,
+    pendingJoin: null,
     isCreatedHost: false,
     hostMemberId: null,
     isHostExitModalOpen: false,
@@ -309,10 +334,16 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
     showNametags: loadShowNametags(),
     toasts: [],
 
-    createMeeting: async () => {
-      const serverRes = await realtimeManager.createMeetingOnServer();
+    createMeeting: async (options) => {
+      const name = (options?.name ?? '').trim().replace(/\s+/g, ' ').slice(0, 40) || 'Aerolette War Room';
+      const password = (options?.password ?? '').slice(0, 64);
+      const serverRes = await realtimeManager.createMeetingOnServer({ name, password });
       if (serverRes.ok) {
-        get().enterMeetingRoom(serverRes.code, true);
+        get().enterMeetingRoom(serverRes.code, true, {
+          name: serverRes.name,
+          hasPassword: serverRes.hasPassword,
+          password,
+        });
         return { ok: true };
       }
       if (serverRes.error !== 'local') {
@@ -323,38 +354,87 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
       const code = generateMeetingCode();
       const raw = normalizeMeetingCode(code);
       const localMap = loadLocalMeetings();
-      localMap[`awr-${raw}`] = { createdAt: Date.now(), hostMemberId: null };
+      localMap[`awr-${raw}`] = {
+        createdAt: Date.now(),
+        hostMemberId: null,
+        name,
+        ...(password ? { password } : {}),
+      };
       saveLocalMeetings(localMap);
-      get().enterMeetingRoom(code, true);
+      get().enterMeetingRoom(code, true, {
+        name,
+        hasPassword: Boolean(password),
+        password,
+      });
       return { ok: true };
     },
 
-    joinExistingMeeting: async (code) => {
+    joinExistingMeeting: async (code, password) => {
       const formatted = formatMeetingCode(code);
       const raw = normalizeMeetingCode(code);
       const roomKey = `awr-${raw}`;
       if (raw.length !== 12) {
         return { ok: false, error: 'Enter a valid 12-character meeting code.' };
       }
-      const check = await realtimeManager.checkMeetingExists(formatted);
-      if (check === 'missing') {
+      const info = await realtimeManager.getMeetingInfo(formatted);
+      if (info.status === 'missing') {
         return { ok: false, error: 'Meeting does not exist.' };
       }
-      if (check === 'offline') {
+      if (info.status === 'offline') {
         const localMap = loadLocalMeetings();
-        if (!localMap[roomKey]) {
+        const local = localMap[roomKey];
+        if (!local) {
           return { ok: false, error: 'Meeting does not exist.' };
         }
+        if (local.password) {
+          if (!password) {
+            return {
+              ok: false,
+              requiresPassword: true,
+              name: local.name ?? null,
+            };
+          }
+          if (local.password !== password) {
+            return { ok: false, error: 'Incorrect password.', name: local.name ?? null };
+          }
+        }
+        get().enterMeetingRoom(formatted, false, {
+          name: local.name ?? 'Aerolette War Room',
+          hasPassword: Boolean(local.password),
+          password: password ?? '',
+        });
+        return { ok: true };
       }
-      get().enterMeetingRoom(formatted, false);
+      if (info.hasPassword) {
+        if (!password) {
+          return {
+            ok: false,
+            requiresPassword: true,
+            name: info.name,
+          };
+        }
+        const verdict = await realtimeManager.verifyMeetingPassword(formatted, password);
+        if (verdict === 'missing') {
+          return { ok: false, error: 'Meeting does not exist.' };
+        }
+        if (verdict === 'wrong') {
+          return { ok: false, error: 'Incorrect password.', name: info.name };
+        }
+      }
+      get().enterMeetingRoom(formatted, false, {
+        name: info.name ?? 'Aerolette War Room',
+        hasPassword: info.hasPassword,
+        password: password ?? '',
+      });
       return { ok: true };
     },
 
-    enterMeetingRoom: (code, isHost) => {
+    enterMeetingRoom: (code, isHost, meta) => {
       const formatted = formatMeetingCode(code);
       const raw = normalizeMeetingCode(code);
       const nextRoomId = `awr-${raw}`;
       chatStorageKey = `awr:chat:v2:${nextRoomId}`;
+      activeMeetingPassword = meta?.password ?? '';
       try {
         window.history.replaceState(null, '', getInviteUrl(formatted));
       } catch {
@@ -363,6 +443,9 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
       set({
         roomId: nextRoomId,
         meetingCode: formatted,
+        meetingName: meta?.name ?? 'Aerolette War Room',
+        isPasswordProtected: Boolean(meta?.hasPassword),
+        pendingJoin: null,
         isCreatedHost: isHost,
         hostMemberId: null,
         isHostExitModalOpen: false,
@@ -378,9 +461,11 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
       usePlannerStore.getState().loadRoom(nextRoomId);
       get().connectRealtime(false);
       if (isHost) {
-        get().pushToast(`Meeting created: ${formatted}`, 'success');
+        get().pushToast(`Room created: ${meta?.name ?? 'Aerolette War Room'}`, 'success');
       }
     },
+
+    setPendingJoin: (pending) => set({ pendingJoin: pending }),
 
     joinAsProfile: (profile) => {
       saveProfile(profile);
@@ -570,9 +655,13 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
       } catch {
         // ignore
       }
+      activeMeetingPassword = '';
       set({
         roomId: ROOM_ID,
         meetingCode: null,
+        meetingName: null,
+        isPasswordProtected: false,
+        pendingJoin: null,
         isCreatedHost: false,
         hostMemberId: null,
         isHostExitModalOpen: false,
@@ -1214,6 +1303,24 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
             get().pushToast(err.message || 'Meeting does not exist.', 'warning');
             return;
           }
+          if (err.code === 'wrong_password') {
+            const code = get().meetingCode;
+            const name = get().meetingName;
+            realtimeManager.stop();
+            activeMeetingPassword = '';
+            set({
+              meetingCode: null,
+              meetingName: null,
+              isPasswordProtected: false,
+              pendingJoin: code ? { code, name } : null,
+              hasJoined: false,
+              selfId: '',
+              members: [],
+              isProfileModalOpen: false,
+            });
+            get().pushToast('Incorrect password.', 'warning');
+            return;
+          }
           if (err.code === 'member_taken') {
             set({
               hasJoined: false,
@@ -1223,7 +1330,8 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
             });
           }
           get().pushToast(err.message || 'Room error occurred.', 'warning');
-        }
+        },
+        activeMeetingPassword
       );
     },
 
