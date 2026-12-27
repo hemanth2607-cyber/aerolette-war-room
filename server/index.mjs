@@ -91,11 +91,15 @@ function cleanRoomName(name) {
   return typeof name === 'string' ? name.trim().replace(/\s+/g, ' ').slice(0, 40) : '';
 }
 
+function cleanAgenda(agenda) {
+  return typeof agenda === 'string' ? agenda.trim().replace(/\s+/g, ' ').slice(0, 200) : '';
+}
+
 function cleanPassword(password) {
   return typeof password === 'string' ? password.slice(0, 64) : '';
 }
 
-function ensureUniqueMeeting(clientKey, name, password) {
+function ensureUniqueMeeting(clientKey, name, password, agenda) {
   let code = generateFormattedCode();
   let roomId = `awr-${normalizeCode(code)}`;
   while (activeMeetings.has(roomId)) {
@@ -107,6 +111,7 @@ function ensureUniqueMeeting(clientKey, name, password) {
     roomId,
     code,
     name: cleanRoomName(name) || 'Aerolette War Room',
+    agenda: cleanAgenda(agenda),
     passwordRecord: rawPassword ? hashPassword(rawPassword) : null,
     hostClientKey: String(clientKey || '').slice(0, 64),
     hostMemberId: null,
@@ -127,12 +132,18 @@ app.get('/health', (_req, res) => {
 
 app.post('/api/meetings', (req, res) => {
   const clientKey = typeof req.body?.clientKey === 'string' ? req.body.clientKey : crypto.randomUUID();
-  const meeting = ensureUniqueMeeting(clientKey, req.body?.name, req.body?.password);
+  const meeting = ensureUniqueMeeting(
+    clientKey,
+    req.body?.name,
+    req.body?.password,
+    req.body?.agenda
+  );
   res.status(201).json({
     ok: true,
     code: meeting.code,
     roomId: meeting.roomId,
     name: meeting.name,
+    agenda: meeting.agenda,
     hasPassword: Boolean(meeting.passwordRecord),
     createdAt: meeting.createdAt,
   });
@@ -153,6 +164,7 @@ app.get('/api/meetings/:code', (req, res) => {
     code: meeting.code,
     roomId: meeting.roomId,
     name: meeting.name,
+    agenda: meeting.agenda,
     hasPassword: Boolean(meeting.passwordRecord),
     hostMemberId: meeting.hostMemberId,
     memberCount,

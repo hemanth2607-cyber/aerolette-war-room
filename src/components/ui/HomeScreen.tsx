@@ -55,6 +55,7 @@ function formatLiveClock(date: Date): string {
 
 function CreateRoomModal({ onClose }: { onClose: () => void }) {
   const [name, setName] = useState('');
+  const [agenda, setAgenda] = useState('');
   const [usePassword, setUsePassword] = useState(false);
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -77,6 +78,7 @@ function CreateRoomModal({ onClose }: { onClose: () => void }) {
     try {
       const res = await useRoomStore.getState().createMeeting({
         name: cleanName,
+        agenda: agenda.trim(),
         password: usePassword ? password : '',
       });
       if (!res.ok) {
@@ -128,6 +130,23 @@ function CreateRoomModal({ onClose }: { onClose: () => void }) {
                 if (error) setError(null);
               }}
               placeholder="e.g. Aerolette Weekly Sync"
+              className="mt-1.5 h-11 w-full rounded-xl border border-[#dbe8e5] bg-[#f7faf9] px-3.5 text-sm font-medium text-[#0e2e33] placeholder:text-[#94a9ac] focus:border-[#0f9d8f] focus:bg-white focus:ring-2 focus:ring-[#0f9d8f]/15 focus:outline-none"
+            />
+          </label>
+
+          <label className="block">
+            <span className="text-[11px] font-semibold tracking-wide text-[#35555a] uppercase">
+              Meeting Agenda (shown on Whiteboard)
+            </span>
+            <input
+              type="text"
+              maxLength={200}
+              value={agenda}
+              onChange={(e) => {
+                setAgenda(e.target.value);
+                if (error) setError(null);
+              }}
+              placeholder="e.g. Finalize Q1 roadmap & January client proposal"
               className="mt-1.5 h-11 w-full rounded-xl border border-[#dbe8e5] bg-[#f7faf9] px-3.5 text-sm font-medium text-[#0e2e33] placeholder:text-[#94a9ac] focus:border-[#0f9d8f] focus:bg-white focus:ring-2 focus:ring-[#0f9d8f]/15 focus:outline-none"
             />
           </label>

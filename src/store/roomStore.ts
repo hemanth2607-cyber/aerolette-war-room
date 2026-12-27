@@ -46,6 +46,7 @@ interface LocalMeetingRecord {
   createdAt: number;
   hostMemberId: string | null;
   name?: string;
+  agenda?: string;
   password?: string;
 }
 
@@ -212,6 +213,7 @@ interface RoomStoreState {
   // Actions
   createMeeting: (options?: {
     name?: string;
+    agenda?: string;
     password?: string;
   }) => Promise<{ ok: boolean; error?: string }>;
   joinExistingMeeting: (
@@ -221,7 +223,7 @@ interface RoomStoreState {
   enterMeetingRoom: (
     code: string,
     isHost: boolean,
-    meta?: { name?: string | null; hasPassword?: boolean; password?: string }
+    meta?: { name?: string | null; agenda?: string | null; hasPassword?: boolean; password?: string }
   ) => void;
   setPendingJoin: (pending: { code: string; name: string | null } | null) => void;
   joinAsProfile: (profile: UserProfileChoice) => void;
@@ -336,11 +338,13 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
 
     createMeeting: async (options) => {
       const name = (options?.name ?? '').trim().replace(/\s+/g, ' ').slice(0, 40) || 'Aerolette War Room';
+      const agenda = (options?.agenda ?? '').trim().replace(/\s+/g, ' ').slice(0, 200);
       const password = (options?.password ?? '').slice(0, 64);
-      const serverRes = await realtimeManager.createMeetingOnServer({ name, password });
+      const serverRes = await realtimeManager.createMeetingOnServer({ name, agenda, password });
       if (serverRes.ok) {
         get().enterMeetingRoom(serverRes.code, true, {
           name: serverRes.name,
+          agenda: serverRes.agenda,
           hasPassword: serverRes.hasPassword,
           password,
         });
@@ -358,11 +362,13 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
         createdAt: Date.now(),
         hostMemberId: null,
         name,
+        ...(agenda ? { agenda } : {}),
         ...(password ? { password } : {}),
       };
       saveLocalMeetings(localMap);
       get().enterMeetingRoom(code, true, {
         name,
+        agenda,
         hasPassword: Boolean(password),
         password,
       });
@@ -400,6 +406,7 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
         }
         get().enterMeetingRoom(formatted, false, {
           name: local.name ?? 'Aerolette War Room',
+          agenda: local.agenda ?? '',
           hasPassword: Boolean(local.password),
           password: password ?? '',
         });
@@ -423,6 +430,7 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
       }
       get().enterMeetingRoom(formatted, false, {
         name: info.name ?? 'Aerolette War Room',
+        agenda: info.agenda ?? '',
         hasPassword: info.hasPassword,
         password: password ?? '',
       });
@@ -459,6 +467,9 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
         isPlannerOpen: false,
       });
       usePlannerStore.getState().loadRoom(nextRoomId);
+      if (meta?.agenda && meta.agenda.trim()) {
+        usePlannerStore.getState().setAgenda(meta.agenda.trim(), 'Meeting Author');
+      }
       get().connectRealtime(false);
       if (isHost) {
         get().pushToast(`Room created: ${meta?.name ?? 'Aerolette War Room'}`, 'success');

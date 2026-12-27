@@ -120,9 +120,10 @@ class RealtimeManager {
 
   async createMeetingOnServer(options?: {
     name?: string;
+    agenda?: string;
     password?: string;
   }): Promise<
-    | { ok: true; code: string; name: string; hasPassword: boolean }
+    | { ok: true; code: string; name: string; agenda: string; hasPassword: boolean }
     | { ok: false; error: string }
   > {
     if (!shouldUseRemoteServer()) {
@@ -135,6 +136,7 @@ class RealtimeManager {
         body: JSON.stringify({
           clientKey: CLIENT_KEY,
           name: options?.name ?? '',
+          agenda: options?.agenda ?? '',
           password: options?.password ?? '',
         }),
       });
@@ -143,6 +145,7 @@ class RealtimeManager {
         ok?: boolean;
         code?: string;
         name?: string;
+        agenda?: string;
         hasPassword?: boolean;
       };
       if (!data.code) return { ok: false, error: 'Invalid response from server.' };
@@ -150,6 +153,7 @@ class RealtimeManager {
         ok: true,
         code: data.code,
         name: typeof data.name === 'string' ? data.name : 'Aerolette War Room',
+        agenda: typeof data.agenda === 'string' ? data.agenda : '',
         hasPassword: Boolean(data.hasPassword),
       };
     } catch {
@@ -160,24 +164,34 @@ class RealtimeManager {
   async getMeetingInfo(code: string): Promise<{
     status: 'exists' | 'missing' | 'offline';
     name: string | null;
+    agenda: string | null;
     hasPassword: boolean;
   }> {
-    if (!shouldUseRemoteServer()) return { status: 'offline', name: null, hasPassword: false };
+    if (!shouldUseRemoteServer()) {
+      return { status: 'offline', name: null, agenda: null, hasPassword: false };
+    }
     try {
       const clean = code.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
       const res = await fetch(`${DEFAULT_SERVER_URL}/api/meetings/${encodeURIComponent(clean)}`);
-      if (res.status === 404) return { status: 'missing', name: null, hasPassword: false };
+      if (res.status === 404) {
+        return { status: 'missing', name: null, agenda: null, hasPassword: false };
+      }
       if (res.ok) {
-        const data = (await res.json()) as { name?: string; hasPassword?: boolean };
+        const data = (await res.json()) as {
+          name?: string;
+          agenda?: string;
+          hasPassword?: boolean;
+        };
         return {
           status: 'exists',
           name: typeof data.name === 'string' ? data.name : null,
+          agenda: typeof data.agenda === 'string' ? data.agenda : null,
           hasPassword: Boolean(data.hasPassword),
         };
       }
-      return { status: 'offline', name: null, hasPassword: false };
+      return { status: 'offline', name: null, agenda: null, hasPassword: false };
     } catch {
-      return { status: 'offline', name: null, hasPassword: false };
+      return { status: 'offline', name: null, agenda: null, hasPassword: false };
     }
   }
 
