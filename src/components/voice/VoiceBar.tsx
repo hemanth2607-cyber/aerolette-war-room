@@ -9,6 +9,8 @@ import {
   MessageSquare,
   Mic,
   MicOff,
+  MonitorOff,
+  MonitorUp,
   Music,
   Presentation,
   Radio,
@@ -17,6 +19,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
+import { screenShareEngine } from '../../audio/screenShareEngine';
 import { SOUNDBOARD_ITEMS } from '../../audio/soundboard';
 import { voiceEngine } from '../../audio/voiceEngine';
 import { useRoomStore } from '../../store/roomStore';
@@ -30,9 +33,12 @@ export function VoiceBar() {
   const isCreatedHost = useRoomStore((s) => s.isCreatedHost);
   const meetingMode = useRoomStore((s) => s.meetingMode);
   const allowAudienceChat = useRoomStore((s) => s.allowAudienceChat);
+  const screenContent = useRoomStore((s) => s.screenContent);
   const members = useRoomStore((s) => s.members);
   const isHost = Boolean(selfId && hostMemberId === selfId) || (!hostMemberId && isCreatedHost);
   const isAudienceOnly = meetingMode === 'auditorium' && !isHost;
+  const isSelfPresenting =
+    screenContent.kind === 'screenshare' && screenContent.presenterId === selfId;
   const activeSpeakerId = useRoomStore((s) => s.activeSpeakerId);
   const voiceMode = useRoomStore((s) => s.voiceMode);
   const pushToTalk = useRoomStore((s) => s.pushToTalk);
@@ -406,6 +412,43 @@ export function VoiceBar() {
 
         <div className="mx-0.5 h-6 w-px bg-white/12" />
 
+        {/* Present App / Window / Screen Button (Zoom / Meet style) */}
+        {!isAudienceOnly && (
+          <button
+            onClick={() => {
+              if (isSelfPresenting) {
+                screenShareEngine.stopPresenting(true);
+              } else {
+                void screenShareEngine.startPresenting();
+              }
+            }}
+            title={
+              isSelfPresenting
+                ? 'Stop presenting your screen'
+                : 'Present an app, window, or tab live on the Smart Board'
+            }
+            className={`flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-bold transition ${
+              isSelfPresenting
+                ? 'bg-rose-500 text-white shadow-lg shadow-rose-500/30 hover:bg-rose-600'
+                : 'bg-teal-400 text-slate-950 shadow-lg shadow-teal-400/20 hover:bg-teal-300'
+            }`}
+          >
+            {isSelfPresenting ? (
+              <>
+                <MonitorOff className="h-3.5 w-3.5" />
+                <span>Stop</span>
+              </>
+            ) : (
+              <>
+                <MonitorUp className="h-3.5 w-3.5" />
+                <span>Present</span>
+              </>
+            )}
+          </button>
+        )}
+
+        <div className="mx-0.5 h-6 w-px bg-white/12" />
+
         {/* Soundboard Toggle */}
         <button
           onClick={() => {
@@ -431,6 +474,7 @@ export function VoiceBar() {
             onClick={() => {
               if (!window.confirm('Disband this meeting and remove everyone?')) return;
               voiceEngine.stopVoice();
+              screenShareEngine.stopPresenting(false);
               useRoomStore.getState().disbandMeeting();
             }}
             title="Disband meeting for everyone (Author only)"
@@ -447,6 +491,7 @@ export function VoiceBar() {
             if (!isHost) {
               if (!window.confirm('Leave this conference room?')) return;
               voiceEngine.stopVoice();
+              screenShareEngine.stopPresenting(false);
               useRoomStore.getState().leaveConference();
               return;
             }

@@ -1,4 +1,5 @@
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
@@ -24,10 +25,11 @@ const corsOrigin =
 const CSP = [
   "default-src 'self'",
   "script-src 'self'",
+  "worker-src 'self' blob:",
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src 'self' https://fonts.gstatic.com data:",
   "img-src 'self' data: blob:",
-  "media-src 'self' blob:",
+  "media-src 'self' blob: https:",
   "connect-src 'self' https: wss: ws: http://localhost:* http://127.0.0.1:*",
   "frame-ancestors 'none'",
   "base-uri 'self'",
@@ -36,7 +38,12 @@ const CSP = [
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
-app.use(cors({ origin: corsOrigin }));
+app.use(
+  cors({
+    origin: corsOrigin,
+    exposedHeaders: ['Accept-Ranges', 'Content-Range', 'Content-Length'],
+  })
+);
 app.use(express.json({ limit: '12mb' }));
 app.use((_req, res, next) => {
   res.set({
@@ -99,17 +106,62 @@ function cleanPassword(password) {
   return typeof password === 'string' ? password.slice(0, 64) : '';
 }
 
+const UPLOAD_ROOT = path.join(os.tmpdir(), 'aerolette-uploads');
+try {
+  fs.mkdirSync(UPLOAD_ROOT, { recursive: true });
+} catch {
+  // ignore
+}
+
 const ALLOWED_UPLOAD_MIMES = new Set([
   'image/png',
   'image/jpeg',
   'image/webp',
   'image/gif',
   'application/pdf',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  'application/vnd.ms-powerpoint',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/msword',
   'text/plain',
   'text/markdown',
+  'application/octet-stream',
 ]);
-const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
+const ALLOWED_EXT_RE = /\.(png|jpe?g|webp|gif|pdf|pptx?|docx?|txt|md)$/i;
+const EXT_TO_MIME = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  pdf: 'application/pdf',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  ppt: 'application/vnd.ms-powerpoint',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  doc: 'application/msword',
+  txt: 'text/plain',
+  md: 'text/markdown',
+};
+const MAX_UPLOAD_BYTES = 105 * 1024 * 1024; // 105 MB ceiling for full 100 MB presentations
 const NOTE_THEMES = new Set(['slate', 'light', 'sky']);
+
+function clearRoomUploads(meeting) {
+  if (!meeting?.uploads) return;
+  for (const item of meeting.uploads.values()) {
+    try {
+      if (item.filePath && fs.existsSync(item.filePath)) fs.unlinkSync(item.filePath);
+    } catch {
+      // ignore
+    }
+  }
+  meeting.uploads.clear();
+  try {
+    const dir = path.join(UPLOAD_ROOT, meeting.roomId);
+    if (fs.existsSync(dir)) fs.rmSync(dir, { recursive: true, force: true });
+  } catch {
+    // ignore
+  }
+}
 
 function cleanMode(mode) {
   return mode === 'auditorium' ? 'auditorium' : 'conference';
@@ -198,73 +250,186 @@ app.get('/api/meetings/:code', (req, res) => {
   });
 });
 
-// Upload a presentation file (image / PDF / text) to show on the 3D screen for this meeting
+// Stream binary presentation file (up to 105 MB) directly to disk — zero base64 heap blowup!
 app.post('/api/meetings/:code/screen-upload', (req, res) => {
   const clean = normalizeCode(req.params.code);
   const roomId = `awr-${clean}`;
   const meeting = clean.length === 12 ? activeMeetings.get(roomId) : undefined;
   if (!meeting) {
+    req.resume();
     res.status(404).json({ ok: false, error: 'Meeting does not exist.' });
     return;
   }
-  const mimeType = typeof req.body?.mimeType === 'string' ? req.body.mimeType.toLowerCase() : '';
-  const fileNameRaw = typeof req.body?.fileName === 'string' ? req.body.fileName.trim() : 'file';
-  const fileName = fileNameRaw.replace(/[^a-zA-Z0-9._\- ()]/g, '_').slice(0, 120) || 'file';
-  const base64 = typeof req.body?.dataBase64 === 'string' ? req.body.dataBase64 : '';
-  const uploadedBy = typeof req.body?.uploadedBy === 'string' ? req.body.uploadedBy.slice(0, 80) : 'Host';
 
-  if (!ALLOWED_UPLOAD_MIMES.has(mimeType) || !base64) {
-    res.status(400).json({ ok: false, error: 'Supported files: PNG, JPG, WEBP, GIF, PDF, TXT, MD.' });
+  let fileNameRaw = 'file';
+  try {
+    fileNameRaw = decodeURIComponent(String(req.headers['x-file-name'] || 'file')).trim();
+  } catch {
+    fileNameRaw = String(req.headers['x-file-name'] || 'file').trim();
+  }
+  const fileName = fileNameRaw.replace(/[^a-zA-Z0-9._\- ()]/g, '_').slice(0, 150) || 'file';
+  const extMatch = fileName.match(ALLOWED_EXT_RE);
+  if (!extMatch) {
+    req.resume();
+    res.status(400).json({
+      ok: false,
+      error: 'Supported files: PDF, PPT, PPTX, DOC, DOCX, PNG, JPG, WEBP, GIF, TXT, MD.',
+    });
     return;
   }
-  const buffer = Buffer.from(base64, 'base64');
-  if (buffer.length === 0 || buffer.length > MAX_UPLOAD_BYTES) {
-    res.status(400).json({ ok: false, error: 'File must be between 1 byte and 8 MB.' });
+  const ext = extMatch[1].toLowerCase();
+  const headerMime = String(req.headers['x-mime-type'] || '').toLowerCase().split(';')[0].trim();
+  const mimeType =
+    headerMime && ALLOWED_UPLOAD_MIMES.has(headerMime) && headerMime !== 'application/octet-stream'
+      ? headerMime
+      : EXT_TO_MIME[ext] || 'application/octet-stream';
+
+  let uploadedBy = 'Host';
+  try {
+    uploadedBy = decodeURIComponent(String(req.headers['x-uploaded-by'] || 'Host')).slice(0, 80);
+  } catch {
+    uploadedBy = String(req.headers['x-uploaded-by'] || 'Host').slice(0, 80);
+  }
+
+  const roomDir = path.join(UPLOAD_ROOT, roomId);
+  try {
+    fs.mkdirSync(roomDir, { recursive: true });
+  } catch {
+    res.status(500).json({ ok: false, error: 'Server storage unavailable.' });
     return;
   }
 
-  // Keep only the latest 5 uploads per meeting in memory to stay light on Render
   const id = crypto.randomBytes(8).toString('hex');
-  meeting.uploads.set(id, { buffer, mimeType, fileName, size: buffer.length, createdAt: Date.now() });
-  while (meeting.uploads.size > 5) {
-    const oldestKey = meeting.uploads.keys().next().value;
-    if (oldestKey) meeting.uploads.delete(oldestKey);
-    else break;
-  }
+  const filePath = path.join(roomDir, `${id}.${ext}`);
+  const out = fs.createWriteStream(filePath);
+  let bytes = 0;
+  let aborted = false;
 
-  const content = {
-    kind: 'upload',
-    id,
-    fileName,
-    mimeType,
-    size: buffer.length,
-    url: `/api/meetings/${clean}/screen-upload/${id}`,
-    uploadedBy,
-    uploadedAt: Date.now(),
+  const fail = (status, error) => {
+    if (aborted) return;
+    aborted = true;
+    out.destroy();
+    try {
+      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+    } catch {
+      // ignore
+    }
+    if (!res.headersSent) res.status(status).json({ ok: false, error });
   };
-  meeting.screenContent = content;
-  io.to(roomId).emit('room:event', { type: 'screen:set', content });
-  res.status(201).json({ ok: true, content });
+
+  req.on('data', (chunk) => {
+    if (aborted) return;
+    bytes += chunk.length;
+    if (bytes > MAX_UPLOAD_BYTES) {
+      fail(413, 'File is too large (max 105 MB).');
+      req.destroy();
+      return;
+    }
+    if (!out.write(chunk)) {
+      req.pause();
+      out.once('drain', () => {
+        if (!aborted) req.resume();
+      });
+    }
+  });
+
+  req.on('error', () => fail(400, 'Upload interrupted.'));
+  out.on('error', () => fail(500, 'Failed to save uploaded file.'));
+
+  req.on('end', () => {
+    if (aborted) return;
+    out.end(() => {
+      if (aborted) return;
+      if (bytes === 0) {
+        fail(400, 'Uploaded file is empty.');
+        return;
+      }
+
+      meeting.uploads.set(id, {
+        filePath,
+        mimeType,
+        fileName,
+        size: bytes,
+        createdAt: Date.now(),
+      });
+      // Keep only the latest 3 files per meeting on disk
+      while (meeting.uploads.size > 3) {
+        const oldestKey = meeting.uploads.keys().next().value;
+        if (oldestKey) {
+          const oldItem = meeting.uploads.get(oldestKey);
+          try {
+            if (oldItem?.filePath && fs.existsSync(oldItem.filePath)) fs.unlinkSync(oldItem.filePath);
+          } catch {
+            // ignore
+          }
+          meeting.uploads.delete(oldestKey);
+        } else {
+          break;
+        }
+      }
+
+      const content = {
+        kind: 'upload',
+        id,
+        fileName,
+        mimeType,
+        size: bytes,
+        url: `/api/meetings/${clean}/screen-upload/${id}`,
+        uploadedBy,
+        uploadedAt: Date.now(),
+        currentPage: 1,
+      };
+      meeting.screenContent = content;
+      io.to(roomId).emit('room:event', { type: 'screen:set', content });
+      res.status(201).json({ ok: true, content });
+    });
+  });
 });
 
+// Serve uploaded file with HTTP Range streaming (fast for 100 MB PDFs via pdf.js!)
 app.get('/api/meetings/:code/screen-upload/:id', (req, res) => {
   const clean = normalizeCode(req.params.code);
   const roomId = `awr-${clean}`;
   const meeting = clean.length === 12 ? activeMeetings.get(roomId) : undefined;
   const item = meeting?.uploads.get(String(req.params.id || ''));
-  if (!item) {
+  if (!item || !item.filePath || !fs.existsSync(item.filePath)) {
     res.status(404).end();
     return;
   }
-  res.set({
+
+  const total = item.size;
+  const range = req.headers.range;
+  const baseHeaders = {
     'Content-Type': item.mimeType,
-    'Content-Length': String(item.buffer.length),
+    'Accept-Ranges': 'bytes',
     'Content-Disposition': `inline; filename="${item.fileName}"`,
     'X-Content-Type-Options': 'nosniff',
     'Cross-Origin-Resource-Policy': 'cross-origin',
     'Cache-Control': 'private, max-age=300',
+  };
+
+  if (range) {
+    const m = /bytes=(\d*)-(\d*)/.exec(range);
+    if (m) {
+      const start = m[1] ? Number(m[1]) : 0;
+      const end = m[2] ? Math.min(Number(m[2]), total - 1) : total - 1;
+      if (Number.isFinite(start) && Number.isFinite(end) && start <= end && start < total) {
+        res.writeHead(206, {
+          ...baseHeaders,
+          'Content-Range': `bytes ${start}-${end}/${total}`,
+          'Content-Length': String(end - start + 1),
+        });
+        fs.createReadStream(item.filePath, { start, end }).pipe(res);
+        return;
+      }
+    }
+  }
+
+  res.writeHead(200, {
+    ...baseHeaders,
+    'Content-Length': String(total),
   });
-  res.send(item.buffer);
+  fs.createReadStream(item.filePath).pipe(res);
 });
 
 app.delete('/api/meetings/:code/screen-upload', (req, res) => {
@@ -275,7 +440,7 @@ app.delete('/api/meetings/:code/screen-upload', (req, res) => {
     res.status(404).json({ ok: false, error: 'Meeting does not exist.' });
     return;
   }
-  meeting.uploads.clear();
+  clearRoomUploads(meeting);
   meeting.screenContent = { kind: 'planner' };
   io.to(roomId).emit('room:event', { type: 'screen:set', content: { kind: 'planner' } });
   res.json({ ok: true });
@@ -319,8 +484,8 @@ const io = new Server(server, {
 
 const TYPES = new Set([
   'member:upsert', 'member:patch', 'member:remove', 'stage:set', 'chat:add', 'chat:react',
-  'chat:pin', 'chat:permission', 'screen:set', 'typing', 'planner:replace', 'state:request',
-  'state:snapshot', 'sfx:play', 'rtc:signal',
+  'chat:pin', 'chat:permission', 'screen:set', 'screen:page', 'typing', 'planner:replace',
+  'state:request', 'state:snapshot', 'sfx:play', 'rtc:signal', 'rtc:screen-signal',
 ]);
 const SHARED_FIELDS = new Set(['handRaisedAt']);
 const VALID_SFX = new Set(['clap', 'laugh', 'cricket', 'sadhorn']);
@@ -374,7 +539,7 @@ function getClientIp(socket) {
 
 function disbandRoom(roomId, reason) {
   const meeting = activeMeetings.get(roomId);
-  meeting?.uploads?.clear?.();
+  clearRoomUploads(meeting);
   const socketsInRoom = [...(rooms.get(roomId) ?? [])]
     .map((id) => io.sockets.sockets.get(id))
     .filter(Boolean);
@@ -432,7 +597,7 @@ io.on('connection', (socket) => {
 
     if (set && set.size === 0) {
       rooms.delete(roomId);
-      activeMeetings.get(roomId)?.uploads?.clear?.();
+      clearRoomUploads(activeMeetings.get(roomId));
       activeMeetings.delete(roomId);
     }
     socket.data = {};
@@ -597,7 +762,7 @@ io.on('connection', (socket) => {
       const c = event.content;
       if (!isObj(c)) return;
       if (c.kind === 'planner') {
-        meeting.uploads.clear();
+        clearRoomUploads(meeting);
         meeting.screenContent = { kind: 'planner' };
       } else if (c.kind === 'note') {
         if (
@@ -618,11 +783,39 @@ io.on('connection', (socket) => {
           updatedAt: now,
         };
         event.content = meeting.screenContent;
+      } else if (c.kind === 'screenshare') {
+        if (meeting.mode === 'auditorium' && meeting.hostMemberId !== memberId) return;
+        if (c.presenterId !== memberId) return;
+        meeting.screenContent = {
+          kind: 'screenshare',
+          presenterId: memberId,
+          presenterName: typeof c.presenterName === 'string' ? c.presenterName.slice(0, 80) : 'Presenter',
+          startedAt: now,
+        };
+        event.content = meeting.screenContent;
       } else if (c.kind === 'upload') {
         // Upload records are created through /api/meetings/:code/screen-upload only
         return;
       } else {
         return;
+      }
+    } else if (event.type === 'screen:page') {
+      if (meeting.mode === 'auditorium' && meeting.hostMemberId !== memberId) return;
+      const page = Number(event.page);
+      if (!Number.isInteger(page) || page < 1 || page > 2000) return;
+      if (meeting.screenContent && meeting.screenContent.kind === 'upload') {
+        const nextCount =
+          typeof event.pageCount === 'number' &&
+          Number.isInteger(event.pageCount) &&
+          event.pageCount >= 1 &&
+          event.pageCount <= 2000
+            ? event.pageCount
+            : meeting.screenContent.pageCount;
+        meeting.screenContent = {
+          ...meeting.screenContent,
+          currentPage: page,
+          ...(nextCount ? { pageCount: nextCount } : {}),
+        };
       }
     } else if (event.type === 'chat:add') {
       const m = event.message;
@@ -653,7 +846,7 @@ io.on('connection', (socket) => {
       lastSfxAt = now;
     }
 
-    if (event.type === 'rtc:signal') {
+    if (event.type === 'rtc:signal' || event.type === 'rtc:screen-signal') {
       if (event.signal?.fromId !== memberId || !isNonEmptyStr(event.signal?.toId, 80)) return;
       holderOf(roomId, event.signal.toId)?.emit('room:event', event);
     } else if (event.type === 'state:snapshot') {

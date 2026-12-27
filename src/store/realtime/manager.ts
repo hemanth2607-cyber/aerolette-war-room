@@ -268,54 +268,70 @@ class RealtimeManager {
     }
   }
 
-  async uploadScreenFile(
+  uploadScreenFile(
     code: string,
     file: File,
-    uploadedBy: string
+    uploadedBy: string,
+    onProgress?: (pct: number) => void
   ): Promise<{ ok: true; content: ScreenContent } | { ok: false; error: string }> {
     const clean = code.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
-    try {
-      const dataBase64 = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => {
-          const result = String(reader.result ?? '');
-          const commaIdx = result.indexOf(',');
-          resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
-        };
-        reader.onerror = () => reject(new Error('Could not read file'));
-        reader.readAsDataURL(file);
-      });
+    return new Promise((resolve) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open(
+        'POST',
+        `${getBackendOrigin()}/api/meetings/${encodeURIComponent(clean)}/screen-upload`
+      );
       const mimeType =
         file.type ||
-        (file.name.toLowerCase().endsWith('.md')
+        (file.name.toLowerCase().endsWith('.pdf')
+          ? 'application/pdf'
+          : file.name.toLowerCase().endsWith('.pptx')
+          ? 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+          : file.name.toLowerCase().endsWith('.ppt')
+          ? 'application/vnd.ms-powerpoint'
+          : file.name.toLowerCase().endsWith('.md')
           ? 'text/markdown'
           : file.name.toLowerCase().endsWith('.txt')
           ? 'text/plain'
-          : file.name.toLowerCase().endsWith('.pdf')
-          ? 'application/pdf'
-          : 'image/png');
+          : 'application/octet-stream');
 
-      const res = await fetch(
-        `${getBackendOrigin()}/api/meetings/${encodeURIComponent(clean)}/screen-upload`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            fileName: file.name,
-            mimeType,
-            dataBase64,
-            uploadedBy,
-          }),
+      xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+      xhr.setRequestHeader('X-File-Name', encodeURIComponent(file.name));
+      xhr.setRequestHeader('X-Mime-Type', mimeType);
+      xhr.setRequestHeader('X-Uploaded-By', encodeURIComponent(uploadedBy));
+
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable && onProgress) {
+          onProgress(Math.min(100, Math.round((e.loaded / e.total) * 100)));
         }
-      );
-      const body = (await res.json()) as { ok?: boolean; content?: ScreenContent; error?: string };
-      if (!res.ok || !body.content) {
-        return { ok: false, error: body.error || 'Upload failed.' };
-      }
-      return { ok: true, content: body.content };
-    } catch {
-      return { ok: false, error: 'Upload failed — please check file size (max 8 MB).' };
-    }
+      };
+
+      xhr.onload = () => {
+        try {
+          const body = JSON.parse(xhr.responseText || '{}') as {
+            ok?: boolean;
+            content?: ScreenContent;
+            error?: string;
+          };
+          if (xhr.status >= 200 && xhr.status < 300 && body.content) {
+            resolve({ ok: true, content: body.content });
+          } else {
+            resolve({ ok: false, error: body.error || `Upload failed (HTTP ${xhr.status}).` });
+          }
+        } catch {
+          resolve({ ok: false, error: 'Upload failed — invalid server response.' });
+        }
+      };
+
+      xhr.onerror = () => {
+        resolve({
+          ok: false,
+          error: 'Upload failed — check connection and file size (max 105 MB).',
+        });
+      };
+
+      xhr.send(file);
+    });
   }
 
   async removeScreenUpload(code: string): Promise<boolean> {

@@ -1,25 +1,25 @@
 import * as THREE from 'three';
 import type { PlannerStateData, ScreenContent } from '../../types';
 import { resolveMediaUrl } from '../../store/realtime/manager';
+import { renderDocumentPageToCanvas } from '../../utils/documentRenderer';
 import { roundRectPath } from './toyMaterials';
 
 /**
- * Dynamically paints the 3D Front Wall Whiteboard / Auditorium Stage Screen:
- *  - 'planner' : Simplified, ultra-readable Aerolette Board
- *  - 'upload'  : Uploaded image directly on screen (or clean PDF/DOC slide card)
- *  - 'note'    : Custom written title + body text slide (slate / light / sky theme)
+ * Unified Smart Board canvas renderer used in BOTH Conference Room and Townhall Auditorium:
+ *  - 'planner'     : Clean Board summary
+ *  - 'upload'      : Image, paginated PDF, paginated PPTX, or paginated TXT/MD slide
+ *  - 'note'        : Custom written title + body note (slate / light / sky)
+ *  - 'screenshare' : Live waiting card (replaced by THREE.VideoTexture in WarRoomScene)
  */
 export class WhiteboardTextureController {
   readonly canvas: HTMLCanvasElement;
   readonly texture: THREE.CanvasTexture;
   private ctx: CanvasRenderingContext2D;
-  private loadedImgUrl: string | null = null;
-  private loadedImg: HTMLImageElement | null = null;
-  private lastPlanner: PlannerStateData | null = null;
-  private lastContent: ScreenContent = { kind: 'planner' };
-  private lastHovered = false;
+  private renderToken = 0;
+  private onPageCountDetected?: (count: number) => void;
 
-  constructor() {
+  constructor(onPageCountDetected?: (count: number) => void) {
+    this.onPageCountDetected = onPageCountDetected;
     this.canvas = document.createElement('canvas');
     this.canvas.width = 1280;
     this.canvas.height = 580;
@@ -34,9 +34,10 @@ export class WhiteboardTextureController {
     isHovered = false,
     content: ScreenContent = { kind: 'planner' }
   ): void {
-    this.lastPlanner = planner;
-    this.lastHovered = isHovered;
-    this.lastContent = content;
+    if (content.kind === 'screenshare') {
+      this.renderScreenSharePlaceholder(content.presenterName, isHovered);
+      return;
+    }
 
     if (content.kind === 'note') {
       this.renderNote(content, isHovered);
@@ -49,6 +50,35 @@ export class WhiteboardTextureController {
     }
 
     this.renderSimplifiedBoard(planner, isHovered);
+  }
+
+  private renderScreenSharePlaceholder(presenterName: string, isHovered: boolean): void {
+    const { ctx, canvas } = this;
+    const W = canvas.width;
+    const H = canvas.height;
+    const grad = ctx.createLinearGradient(0, 0, W, H);
+    grad.addColorStop(0, '#0f172a');
+    grad.addColorStop(1, '#1e293b');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.fillStyle = '#0f9d8f';
+    ctx.beginPath();
+    ctx.arc(W / 2, H / 2 - 42, 34, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '700 38px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.fillText(`${presenterName} is presenting live`, W / 2, H / 2 + 28);
+
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '500 22px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.fillText('Connecting live screen stream… Hover to open Full Screen', W / 2, H / 2 + 78);
+
+    this.drawHoverOutline(isHovered);
+    this.texture.needsUpdate = true;
   }
 
   private renderNote(
@@ -72,12 +102,10 @@ export class WhiteboardTextureController {
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, W, H);
 
-    // Top accent bar
     ctx.fillStyle = palette.accent;
     roundRectPath(ctx, 56, 48, 120, 12, 6);
     ctx.fill();
 
-    // Title
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
     ctx.fillStyle = palette.title;
@@ -90,7 +118,6 @@ export class WhiteboardTextureController {
       y += 62;
     }
 
-    // Body text
     y += 18;
     ctx.fillStyle = palette.body;
     ctx.font = '500 32px "Plus Jakarta Sans", system-ui, sans-serif';
@@ -100,11 +127,10 @@ export class WhiteboardTextureController {
       y += 44;
     }
 
-    // Footer meta
     ctx.fillStyle = palette.meta;
     ctx.font = '600 20px "Plus Jakarta Sans", system-ui, sans-serif';
     ctx.textBaseline = 'bottom';
-    ctx.fillText(`Shared by ${note.updatedBy} • Click screen to edit`, 56, H - 34);
+    ctx.fillText(`Shared by ${note.updatedBy} • Hover for Full Screen`, 56, H - 34);
 
     this.drawHoverOutline(isHovered);
     this.texture.needsUpdate = true;
@@ -117,86 +143,76 @@ export class WhiteboardTextureController {
     const { ctx, canvas } = this;
     const W = canvas.width;
     const H = canvas.height;
-    const isImage = upload.mimeType.startsWith('image/');
+    const barH = 54;
+    const token = ++this.renderToken;
     const fullUrl = resolveMediaUrl(upload.url);
+    const page = upload.currentPage ?? 1;
 
-    ctx.fillStyle = '#181c26';
-    ctx.fillRect(0, 0, W, H);
-
-    if (isImage) {
-      if (this.loadedImgUrl !== fullUrl) {
-        this.loadedImgUrl = fullUrl;
-        this.loadedImg = null;
-        const img = new Image();
-        img.crossOrigin = 'anonymous';
-        img.onload = () => {
-          this.loadedImg = img;
-          if (this.lastPlanner && this.lastContent.kind === 'upload') {
-            this.renderUpload(this.lastContent, this.lastHovered);
-          }
-        };
-        img.src = fullUrl;
-      }
-
-      if (this.loadedImg) {
-        const barH = 56;
-        const maxW = W - 24;
-        const maxH = H - barH - 20;
-        const scale = Math.min(maxW / this.loadedImg.width, maxH / this.loadedImg.height);
-        const drawW = this.loadedImg.width * scale;
-        const drawH = this.loadedImg.height * scale;
-        const dx = (W - drawW) / 2;
-        const dy = (H - barH - drawH) / 2;
-        ctx.drawImage(this.loadedImg, dx, dy, drawW, drawH);
-      } else {
-        ctx.fillStyle = '#94a3b8';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.font = '600 32px "Plus Jakarta Sans", system-ui, sans-serif';
-        ctx.fillText('Loading image…', W / 2, H / 2 - 20);
-      }
-    } else {
-      // Crisp slide card for PDF / TXT / MD documents
-      const grad = ctx.createLinearGradient(0, 0, W, H);
-      grad.addColorStop(0, '#1e293b');
-      grad.addColorStop(1, '#0f172a');
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, W, H);
-
-      const ext = upload.fileName.split('.').pop()?.toUpperCase() || 'FILE';
-      ctx.fillStyle = ext === 'PDF' ? '#ef4444' : '#38bdf8';
-      roundRectPath(ctx, W / 2 - 78, 128, 156, 68, 20);
-      ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.textAlign = 'center';
+    // Immediate clean loading banner so screen never stays stale while fetching PDF/PPTX
+    const paintFooter = (pageLabel?: string) => {
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+      ctx.fillRect(0, H - barH, W, barH);
+      ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.font = '700 34px "Plus Jakarta Sans", system-ui, sans-serif';
-      ctx.fillText(ext, W / 2, 162);
+      ctx.fillStyle = '#f1f5f9';
+      ctx.font = '600 20px "Plus Jakarta Sans", system-ui, sans-serif';
+      ctx.fillText(this.fitText(upload.fileName, W - 460), 28, H - barH / 2);
 
-      ctx.fillStyle = '#f8fafc';
-      ctx.font = '700 42px "Plus Jakarta Sans", system-ui, sans-serif';
-      ctx.fillText(this.fitText(upload.fileName, W - 160), W / 2, 278);
+      if (pageLabel) {
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#5fe0cd';
+        ctx.font = '700 20px "Plus Jakarta Sans", system-ui, sans-serif';
+        ctx.fillText(pageLabel, W / 2 + 120, H - barH / 2);
+      }
 
+      ctx.textAlign = 'right';
       ctx.fillStyle = '#94a3b8';
-      ctx.font = '500 24px "Plus Jakarta Sans", system-ui, sans-serif';
-      ctx.fillText('Click the screen or open Planner → Upload to view or remove', W / 2, 344);
-    }
+      ctx.font = '500 18px "Plus Jakarta Sans", system-ui, sans-serif';
+      ctx.fillText(`by ${upload.uploadedBy}`, W - 28, H - barH / 2);
+    };
 
-    // Sleek bottom filename strip
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
-    ctx.fillRect(0, H - 56, W, 56);
-    ctx.textAlign = 'left';
+    ctx.fillStyle = '#111827';
+    ctx.fillRect(0, 0, W, H - barH);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#f1f5f9';
-    ctx.font = '600 20px "Plus Jakarta Sans", system-ui, sans-serif';
-    ctx.fillText(this.fitText(upload.fileName, W - 320), 28, H - 28);
-    ctx.textAlign = 'right';
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = '500 18px "Plus Jakarta Sans", system-ui, sans-serif';
-    ctx.fillText(`Shared by ${upload.uploadedBy}`, W - 28, H - 28);
-
+    ctx.font = '600 28px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.fillText(`Loading ${upload.fileName}…`, W / 2, (H - barH) / 2);
+    paintFooter(upload.pageCount && upload.pageCount > 1 ? `Page ${page} / ${upload.pageCount}` : undefined);
     this.drawHoverOutline(isHovered);
     this.texture.needsUpdate = true;
+
+    void renderDocumentPageToCanvas(
+      fullUrl,
+      upload.fileName,
+      upload.mimeType,
+      page,
+      canvas,
+      { bottomBarHeight: barH }
+    )
+      .then((res) => {
+        if (token !== this.renderToken) return;
+        if (res.pageCount > 0 && res.pageCount !== upload.pageCount) {
+          this.onPageCountDetected?.(res.pageCount);
+        }
+        const label =
+          res.pageCount > 1 ? `Page ${res.currentPage} / ${res.pageCount}` : undefined;
+        paintFooter(label);
+        this.drawHoverOutline(isHovered);
+        this.texture.needsUpdate = true;
+      })
+      .catch(() => {
+        if (token !== this.renderToken) return;
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(0, 0, W, H - barH);
+        ctx.fillStyle = '#fca5a5';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = '600 26px "Plus Jakarta Sans", system-ui, sans-serif';
+        ctx.fillText('Could not preview this file inline — hover → Full Screen to open', W / 2, (H - barH) / 2);
+        paintFooter();
+        this.texture.needsUpdate = true;
+      });
   }
 
   private renderSimplifiedBoard(planner: PlannerStateData, isHovered: boolean): void {
@@ -210,7 +226,6 @@ export class WhiteboardTextureController {
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, W, H);
 
-    // Clean top bar
     ctx.fillStyle = '#0f2930';
     roundRectPath(ctx, 40, 32, W - 80, 74, 20);
     ctx.fill();
@@ -224,7 +239,7 @@ export class WhiteboardTextureController {
     ctx.font = '700 28px "Plus Jakarta Sans", system-ui, sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText('AEROLETTE BOARD', 110, 69);
+    ctx.fillText('SMART BOARD', 110, 69);
 
     ctx.fillStyle = isHovered ? '#5fe0cd' : '#25434a';
     roundRectPath(ctx, W - 266, 47, 202, 44, 14);
@@ -232,9 +247,8 @@ export class WhiteboardTextureController {
     ctx.fillStyle = isHovered ? '#0f2930' : '#e2e8f0';
     ctx.font = '700 18px "Plus Jakarta Sans", system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('Open Planner', W - 165, 69);
+    ctx.fillText('Open Board', W - 165, 69);
 
-    // Agenda spotlight block
     ctx.textAlign = 'left';
     ctx.fillStyle = '#e6f6f3';
     roundRectPath(ctx, 40, 128, W - 80, 96, 20);
@@ -244,9 +258,8 @@ export class WhiteboardTextureController {
     ctx.fillText('TODAY’S AGENDA', 68, 158);
     ctx.fillStyle = '#0f2930';
     ctx.font = '700 32px "Plus Jakarta Sans", system-ui, sans-serif';
-    ctx.fillText(this.fitText(planner.agenda || 'Set an agenda in Planner', W - 140), 68, 195);
+    ctx.fillText(this.fitText(planner.agenda || 'Set an agenda in Board', W - 140), 68, 195);
 
-    // Three simple phase status cards
     const cardW = 376;
     const cardH = 192;
     const gap = 36;
@@ -277,7 +290,6 @@ export class WhiteboardTextureController {
       ctx.font = '500 18px "Plus Jakarta Sans", system-ui, sans-serif';
       ctx.fillText(this.fitText(phase.ownerName, cardW - 76), cx + 52, startY + 66);
 
-      // Clean progress bar
       ctx.fillStyle = '#e2e8f0';
       roundRectPath(ctx, cx + 22, startY + 114, cardW - 44, 18, 9);
       ctx.fill();
@@ -307,7 +319,6 @@ export class WhiteboardTextureController {
       ctx.fillText(phase.status.toUpperCase(), cx + cardW - 22, startY + 162);
     });
 
-    // Bottom 3 clean counters
     const won = planner.pipeline.filter((c) => c.stage === 'won').length;
     const openTasks = planner.tasks.filter((t) => !t.done).length;
     const stats = [
@@ -384,6 +395,7 @@ export class WhiteboardTextureController {
   }
 
   dispose(): void {
+    this.renderToken++;
     this.texture.dispose();
   }
 }

@@ -1,15 +1,20 @@
 import { useRef, useState } from 'react';
 import {
   AlertCircle,
-  ExternalLink,
+  ChevronLeft,
+  ChevronRight,
+  Download,
   FileText,
   Image as ImageIcon,
   Loader2,
+  Maximize2,
   Trash2,
   UploadCloud,
 } from 'lucide-react';
 import { resolveMediaUrl, realtimeManager } from '../../store/realtime/manager';
 import { useRoomStore } from '../../store/roomStore';
+
+const MAX_MB = 105;
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -21,31 +26,47 @@ export function UploadTab() {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [dragging, setDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [progress, setProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
   const meetingCode = useRoomStore((s) => s.meetingCode);
   const screenContent = useRoomStore((s) => s.screenContent);
+  const meetingMode = useRoomStore((s) => s.meetingMode);
+  const selfId = useRoomStore((s) => s.selfId);
+  const hostMemberId = useRoomStore((s) => s.hostMemberId);
+  const isCreatedHost = useRoomStore((s) => s.isCreatedHost);
   const selfName =
-    useRoomStore((s) => s.members.find((m) => m.id === s.selfId)?.name) ?? 'Team';
+    useRoomStore((s) => s.members.find((m) => m.id === s.selfId)?.name) ?? 'Host';
+
+  const isHost =
+    Boolean(selfId && hostMemberId === selfId) || (!hostMemberId && isCreatedHost);
+  const canFlipPages = meetingMode === 'conference' || isHost;
 
   const handleFile = async (file: File) => {
     if (!meetingCode) return;
-    if (file.size > 8 * 1024 * 1024) {
-      setError('File is too large (max 8 MB).');
+    if (file.size > MAX_MB * 1024 * 1024) {
+      setError(`File is too large (max ${MAX_MB} MB).`);
       return;
     }
     setError(null);
+    setProgress(0);
     setUploading(true);
     try {
-      const res = await realtimeManager.uploadScreenFile(meetingCode, file, selfName);
+      const res = await realtimeManager.uploadScreenFile(
+        meetingCode,
+        file,
+        selfName,
+        (pct) => setProgress(pct)
+      );
       if (!res.ok) {
         setError(res.error);
         return;
       }
       useRoomStore.getState().setScreenUploadContent(res.content);
-      useRoomStore.getState().pushToast(`Showing "${file.name}" on the big screen!`, 'success');
+      useRoomStore.getState().pushToast(`Showing "${file.name}" on the Smart Board!`, 'success');
     } finally {
       setUploading(false);
+      setProgress(0);
     }
   };
 
@@ -54,15 +75,17 @@ export function UploadTab() {
   };
 
   const activeUpload = screenContent.kind === 'upload' ? screenContent : null;
+  const pageCount = activeUpload?.pageCount ?? 1;
+  const currentPage = activeUpload?.currentPage ?? 1;
 
   return (
     <div className="mx-auto max-w-3xl space-y-5">
       <div>
         <h3 className="font-display text-lg font-semibold text-white">
-          Upload a File to the Big Screen
+          Upload a File to the Smart Board
         </h3>
         <p className="mt-1 text-xs text-slate-400">
-          Images appear right on the 3D wall screen for everyone. PDFs and text files show a clean slide with a view link.
+          PDFs, PPTX decks, text files, and images display directly on the room screen for everyone — with synced page arrows (up to 105 MB).
         </p>
       </div>
 
@@ -79,7 +102,7 @@ export function UploadTab() {
           const file = e.dataTransfer.files?.[0];
           if (file) void handleFile(file);
         }}
-        onClick={() => inputRef.current?.click()}
+        onClick={() => !uploading && inputRef.current?.click()}
         className={`flex cursor-pointer flex-col items-center justify-center rounded-3xl border-2 border-dashed px-6 py-10 text-center transition ${
           dragging
             ? 'border-teal-400 bg-teal-400/10'
@@ -94,15 +117,23 @@ export function UploadTab() {
           )}
         </div>
         <p className="mt-3 text-sm font-semibold text-white">
-          {uploading ? 'Uploading to screen…' : 'Click to upload or drag & drop'}
+          {uploading ? `Uploading to Smart Board… ${progress}%` : 'Click to upload or drag & drop'}
         </p>
         <p className="mt-1 text-xs text-slate-400">
-          PNG, JPG, WEBP, GIF, PDF, TXT, or MD • Max 8 MB
+          PDF, PPTX, PPT, DOC, DOCX, PNG, JPG, WEBP, GIF, TXT, or MD • Max 105 MB
         </p>
+        {uploading && (
+          <div className="mt-4 h-2 w-full max-w-xs overflow-hidden rounded-full bg-[#181c26]">
+            <div
+              className="h-full rounded-full bg-teal-400 transition-all duration-150"
+              style={{ width: `${progress}%` }}
+            />
+          </div>
+        )}
         <input
           ref={inputRef}
           type="file"
-          accept=".png,.jpg,.jpeg,.webp,.gif,.pdf,.txt,.md,image/png,image/jpeg,image/webp,image/gif,application/pdf,text/plain,text/markdown"
+          accept=".pdf,.ppt,.pptx,.doc,.docx,.png,.jpg,.jpeg,.webp,.gif,.txt,.md,image/png,image/jpeg,image/webp,image/gif,application/pdf,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown"
           className="hidden"
           onChange={(e) => {
             const f = e.target.files?.[0];
@@ -134,20 +165,29 @@ export function UploadTab() {
                   {activeUpload.fileName}
                 </p>
                 <p className="text-[11px] text-slate-400">
-                  Showing on screen • {formatBytes(activeUpload.size)} • by {activeUpload.uploadedBy}
+                  Live on Smart Board • {formatBytes(activeUpload.size)} • by {activeUpload.uploadedBy}
                 </p>
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                onClick={() => {
+                  useRoomStore.getState().setPlannerOpen(false);
+                  useRoomStore.getState().setScreenFullscreen(true);
+                }}
+                className="flex items-center gap-1.5 rounded-xl bg-teal-400 px-3 py-1.5 text-xs font-bold text-slate-950 transition hover:bg-teal-300"
+              >
+                <Maximize2 className="h-3.5 w-3.5" />
+                Full Screen
+              </button>
               <a
                 href={resolveMediaUrl(activeUpload.url)}
-                target="_blank"
-                rel="noopener noreferrer"
+                download={activeUpload.fileName}
                 className="flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/8 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-white/15"
               >
-                <ExternalLink className="h-3.5 w-3.5" />
-                Open
+                <Download className="h-3.5 w-3.5" />
+                Download
               </a>
               <button
                 onClick={() => void handleRemove()}
@@ -158,6 +198,40 @@ export function UploadTab() {
               </button>
             </div>
           </div>
+
+          {/* Synced Page / Slide Arrows for PDF, PPTX, TXT/MD */}
+          {pageCount > 1 && (
+            <div className="flex items-center justify-between border-b border-white/10 bg-[#1e2330] px-4 py-2.5">
+              <span className="text-xs font-medium text-slate-300">
+                Slide / Page Controls (synced to everyone)
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  disabled={!canFlipPages || currentPage <= 1}
+                  onClick={() =>
+                    useRoomStore.getState().setScreenPage(currentPage - 1, pageCount)
+                  }
+                  className="flex items-center gap-1 rounded-xl border border-white/15 bg-white/8 px-2.5 py-1 text-xs font-semibold text-white transition hover:bg-teal-400 hover:text-slate-950 disabled:cursor-not-allowed disabled:opacity-35"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                  Prev
+                </button>
+                <span className="min-w-[78px] text-center font-mono text-xs font-bold text-teal-300">
+                  {currentPage} / {pageCount}
+                </span>
+                <button
+                  disabled={!canFlipPages || currentPage >= pageCount}
+                  onClick={() =>
+                    useRoomStore.getState().setScreenPage(currentPage + 1, pageCount)
+                  }
+                  className="flex items-center gap-1 rounded-xl border border-white/15 bg-white/8 px-2.5 py-1 text-xs font-semibold text-white transition hover:bg-teal-400 hover:text-slate-950 disabled:cursor-not-allowed disabled:opacity-35"
+                >
+                  Next
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+          )}
 
           {activeUpload.mimeType.startsWith('image/') && (
             <div className="flex max-h-72 items-center justify-center bg-[#181c26] p-4">
@@ -171,7 +245,7 @@ export function UploadTab() {
         </div>
       ) : (
         <div className="rounded-2xl border border-white/10 bg-[#252a38]/60 px-4 py-3 text-center text-xs text-slate-400">
-          No file is currently on the big screen. Upload one above anytime—and remove it whenever you’re done.
+          No file is currently on the Smart Board. Upload a PDF, PPTX, image, or text file above anytime.
         </div>
       )}
     </div>

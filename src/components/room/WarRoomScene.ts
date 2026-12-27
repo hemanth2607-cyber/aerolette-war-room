@@ -44,6 +44,7 @@ export interface WarRoomSceneCallbacks {
     whiteboardAnchor: { x: number; y: number; visible: boolean }
   ) => void;
   onHoverChange: (hint: HoverHint) => void;
+  onPageCountDetected?: (count: number) => void;
 }
 
 const CONF_CAM_POS = new THREE.Vector3(0.4, 11.2, 16.4);
@@ -70,6 +71,8 @@ export class WarRoomScene {
   private confRefs: RoomAnimatedRefs | null = null;
   private audRefs: AuditoriumSceneRefs | null = null;
   private wbController: WhiteboardTextureController;
+  private videoTexture: THREE.VideoTexture | null = null;
+  private liveVideoActive = false;
   private avatars = new Map<string, AvatarVisual>();
   private raycaster = new THREE.Raycaster();
   private pointer = new THREE.Vector2(-10, -10);
@@ -196,8 +199,10 @@ export class WarRoomScene {
     rimLight.position.set(-14, 10, -12);
     this.scene.add(rimLight);
 
-    // ---- Dynamic Screen Controller & Room Builder ----
-    this.wbController = new WhiteboardTextureController();
+    // ---- Dynamic Smart Board Controller & Room Builder ----
+    this.wbController = new WhiteboardTextureController((count) => {
+      this.callbacks.onPageCountDetected?.(count);
+    });
     if (mode === 'auditorium') {
       this.audRefs = buildAuditoriumRoom(this.scene, this.wbController.texture);
     } else {
@@ -261,7 +266,44 @@ export class WarRoomScene {
   updateScreen(planner: PlannerStateData, content: ScreenContent): void {
     this.plannerSnapshot = planner;
     this.screenContent = content;
+    if (content.kind !== 'screenshare' && this.liveVideoActive) {
+      this.setLiveVideoElement(null);
+    }
     this.wbController.render(planner, this.hoveredWhiteboard, content);
+  }
+
+  /** Switches the 3D Smart Board surface smoothly to a live WebRTC VideoTexture (or back). */
+  setLiveVideoElement(video: HTMLVideoElement | null): void {
+    const screenMesh = this.audRefs?.whiteboardScreen ?? this.confRefs?.whiteboardScreen;
+    if (!screenMesh) return;
+    const mat = screenMesh.material as THREE.MeshStandardMaterial;
+
+    if (video) {
+      if (this.videoTexture) {
+        this.videoTexture.dispose();
+        this.videoTexture = null;
+      }
+      const vTex = new THREE.VideoTexture(video);
+      vTex.colorSpace = THREE.SRGBColorSpace;
+      vTex.minFilter = THREE.LinearFilter;
+      vTex.magFilter = THREE.LinearFilter;
+      this.videoTexture = vTex;
+      this.liveVideoActive = true;
+      mat.map = vTex;
+      mat.emissiveMap = vTex;
+      mat.emissiveIntensity = 0.55;
+      mat.needsUpdate = true;
+    } else {
+      if (this.videoTexture) {
+        this.videoTexture.dispose();
+        this.videoTexture = null;
+      }
+      this.liveVideoActive = false;
+      mat.map = this.wbController.texture;
+      mat.emissiveMap = this.wbController.texture;
+      mat.emissiveIntensity = 0.34;
+      mat.needsUpdate = true;
+    }
   }
 
   /** Restricts Auditorium audience to a forward-facing arc looking at the stage & screen. */
@@ -403,7 +445,7 @@ export class WarRoomScene {
       this.renderer.domElement.style.cursor = 'pointer';
       this.callbacks.onHoverChange({
         kind: 'whiteboard',
-        label: 'Open Board / Upload / Write',
+        label: '',
         x: localX,
         y: localY,
       });
@@ -756,6 +798,10 @@ export class WarRoomScene {
     dom.removeEventListener('pointerup', this.handlePointerUp);
     dom.removeEventListener('pointerleave', this.handlePointerLeave);
     this.controls.dispose();
+    if (this.videoTexture) {
+      this.videoTexture.dispose();
+      this.videoTexture = null;
+    }
     this.wbController.dispose();
     this.scene.traverse((obj) => {
       const mesh = obj as THREE.Mesh;

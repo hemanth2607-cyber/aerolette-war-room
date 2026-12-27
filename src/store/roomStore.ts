@@ -216,6 +216,7 @@ interface RoomStoreState {
   // Active drawer / UI state
   isChatOpen: boolean;
   isPlannerOpen: boolean;
+  isScreenFullscreen: boolean;
   plannerTab: 'board' | 'deals' | 'tasks' | 'upload' | 'write';
   isProfileModalOpen: boolean;
   isCosmeticsModalOpen: boolean;
@@ -249,6 +250,10 @@ interface RoomStoreState {
   setAllowAudienceChat: (allow: boolean) => void;
   setScreenNote: (title: string, body: string, theme: ScreenNoteTheme) => void;
   setScreenUploadContent: (content: ScreenContent) => void;
+  setScreenShareActive: (presenterId: string, presenterName: string) => void;
+  setScreenPage: (page: number, pageCount?: number) => void;
+  setScreenPageCountLocal: (pageCount: number) => void;
+  setScreenFullscreen: (open: boolean) => void;
   clearScreenContent: () => Promise<void>;
   setPendingJoin: (pending: { code: string; name: string | null } | null) => void;
   joinAsProfile: (profile: UserProfileChoice) => void;
@@ -359,6 +364,7 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
 
     isChatOpen: true,
     isPlannerOpen: false,
+    isScreenFullscreen: false,
     plannerTab: 'board',
     isProfileModalOpen: true,
     isCosmeticsModalOpen: false,
@@ -562,6 +568,47 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
     setScreenUploadContent: (content) => {
       set({ screenContent: content });
     },
+
+    setScreenShareActive: (presenterId, presenterName) => {
+      const content: ScreenContent = {
+        kind: 'screenshare',
+        presenterId,
+        presenterName,
+        startedAt: Date.now(),
+      };
+      set({ screenContent: content });
+      realtimeManager.send({ type: 'screen:set', content });
+    },
+
+    setScreenPage: (page, pageCount) => {
+      const { meetingMode, selfId, hostMemberId, isCreatedHost, screenContent } = get();
+      if (screenContent.kind !== 'upload') return;
+      const isHost =
+        Boolean(selfId && hostMemberId === selfId) || (!hostMemberId && isCreatedHost);
+      if (meetingMode === 'auditorium' && !isHost) return;
+      const maxPages = pageCount ?? screenContent.pageCount ?? 2000;
+      const clamped = Math.max(1, Math.min(maxPages, Math.floor(page)));
+      set({
+        screenContent: {
+          ...screenContent,
+          currentPage: clamped,
+          ...(pageCount ? { pageCount } : {}),
+        },
+      });
+      realtimeManager.send({
+        type: 'screen:page',
+        page: clamped,
+        ...(pageCount ? { pageCount } : {}),
+      });
+    },
+
+    setScreenPageCountLocal: (pageCount) => {
+      const cur = get().screenContent;
+      if (cur.kind !== 'upload' || cur.pageCount === pageCount) return;
+      set({ screenContent: { ...cur, pageCount } });
+    },
+
+    setScreenFullscreen: (open) => set({ isScreenFullscreen: open }),
 
     clearScreenContent: async () => {
       const code = get().meetingCode;
@@ -812,6 +859,7 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
         isProfileModalOpen: false,
         isCosmeticsModalOpen: false,
         isPlannerOpen: false,
+        isScreenFullscreen: false,
       });
       get().pushToast('You left the conference.', 'info');
     },
@@ -1711,6 +1759,27 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
           }
           break;
         }
+        case 'screen:page': {
+          const cur = get().screenContent;
+          if (cur.kind !== 'upload') break;
+          const nextPage = Number(event.page);
+          if (!Number.isInteger(nextPage) || nextPage < 1 || nextPage > 2000) break;
+          const nextCount =
+            typeof event.pageCount === 'number' &&
+            Number.isInteger(event.pageCount) &&
+            event.pageCount >= 1 &&
+            event.pageCount <= 2000
+              ? event.pageCount
+              : cur.pageCount;
+          set({
+            screenContent: {
+              ...cur,
+              currentPage: nextPage,
+              ...(nextCount ? { pageCount: nextCount } : {}),
+            },
+          });
+          break;
+        }
         case 'chat:react': {
           if (
             typeof event.messageId !== 'string' ||
@@ -1924,6 +1993,10 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
           voiceSignalHandler?.(event);
           break;
         }
+        case 'rtc:screen-signal': {
+          screenSignalHandler?.(event);
+          break;
+        }
       }
     },
 
@@ -1958,9 +2031,18 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
 });
 
 let voiceSignalHandler: ((event: Extract<RealtimeEvent, { type: 'rtc:signal' }>) => void) | null = null;
+let screenSignalHandler:
+  | ((event: Extract<RealtimeEvent, { type: 'rtc:screen-signal' }>) => void)
+  | null = null;
 
 export function registerVoiceSignalHandler(
   handler: ((event: Extract<RealtimeEvent, { type: 'rtc:signal' }>) => void) | null
 ): void {
   voiceSignalHandler = handler;
+}
+
+export function registerScreenSignalHandler(
+  handler: ((event: Extract<RealtimeEvent, { type: 'rtc:screen-signal' }>) => void) | null
+): void {
+  screenSignalHandler = handler;
 }

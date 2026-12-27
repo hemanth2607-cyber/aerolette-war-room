@@ -39,12 +39,22 @@ export function isValidScreenContent(v: unknown): v is ScreenContent {
   if (v.kind === 'upload') {
     return (
       isStr(v.id, 64) &&
-      isStr(v.fileName, 140) &&
-      isStr(v.mimeType, 80) &&
+      isStr(v.fileName, 160) &&
+      isStr(v.mimeType, 120) &&
       Number.isFinite(v.size) &&
-      isStr(v.url, 300) &&
+      isStr(v.url, 320) &&
       isStr(v.uploadedBy, 80) &&
-      Number.isFinite(v.uploadedAt)
+      Number.isFinite(v.uploadedAt) &&
+      (v.pageCount === undefined || isFiniteIn(v.pageCount, 1, 2000)) &&
+      (v.currentPage === undefined || isFiniteIn(v.currentPage, 1, 2000))
+    );
+  }
+  if (v.kind === 'screenshare') {
+    return (
+      isStr(v.presenterId, 80) &&
+      v.presenterId.length > 0 &&
+      isStr(v.presenterName, 80) &&
+      Number.isFinite(v.startedAt)
     );
   }
   return false;

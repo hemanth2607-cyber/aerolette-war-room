@@ -1,18 +1,24 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Camera,
+  ChevronLeft,
+  ChevronRight,
   Eye,
   EyeOff,
   Hand,
   LayoutDashboard,
+  Maximize2,
   Mic,
   MicOff,
   Presentation,
+  Radio,
   RotateCcw,
   Sparkles,
 } from 'lucide-react';
+import { screenShareEngine } from '../../audio/screenShareEngine';
 import { usePlannerStore } from '../../store/plannerStore';
 import { useRoomStore } from '../../store/roomStore';
+import { ScreenFullscreenOverlay } from './ScreenFullscreenOverlay';
 import { WarRoomScene } from './WarRoomScene';
 
 function isTypingInInput(target: EventTarget | null): boolean {
@@ -25,10 +31,12 @@ export function SpatialRoom() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<WarRoomScene | null>(null);
   const badgeElsRef = useRef<Record<string, HTMLDivElement | null>>({});
-  const wbPillRef = useRef<HTMLButtonElement | null>(null);
+  const wbPillRef = useRef<HTMLDivElement | null>(null);
   const hoverTooltipRef = useRef<HTMLDivElement | null>(null);
+  const hideBarTimerRef = useRef<number | null>(null);
 
   const [webglError, setWebglError] = useState<string | null>(null);
+  const [screenHovered, setScreenHovered] = useState(false);
   const [, setBubbleTick] = useState(0);
 
   const members = useRoomStore((s) => s.members);
@@ -106,8 +114,23 @@ export function SpatialRoom() {
         },
         onHoverChange: (hint) => {
           const tip = hoverTooltipRef.current;
+          if (hint.kind === 'whiteboard') {
+            if (hideBarTimerRef.current !== null) {
+              window.clearTimeout(hideBarTimerRef.current);
+              hideBarTimerRef.current = null;
+            }
+            setScreenHovered(true);
+            if (tip) tip.style.opacity = '0';
+            return;
+          }
+          if (hideBarTimerRef.current === null) {
+            hideBarTimerRef.current = window.setTimeout(() => {
+              setScreenHovered(false);
+              hideBarTimerRef.current = null;
+            }, 320);
+          }
           if (!tip) return;
-          if (hint.kind) {
+          if (hint.kind && hint.label) {
             tip.style.opacity = '1';
             tip.style.transform = `translate(${(hint.x + 14).toFixed(0)}px, ${(hint.y - 34).toFixed(0)}px)`;
             tip.textContent = hint.label;
@@ -115,9 +138,21 @@ export function SpatialRoom() {
             tip.style.opacity = '0';
           }
         },
+        onPageCountDetected: (count) => {
+          useRoomStore.getState().setScreenPageCountLocal(count);
+        },
       });
 
       sceneRef.current = warRoom;
+      screenShareEngine.init();
+      const unsubStream = screenShareEngine.subscribeStream((stream) => {
+        if (stream && useRoomStore.getState().screenContent.kind === 'screenshare') {
+          warRoom.setLiveVideoElement(screenShareEngine.getVideoElement());
+        } else {
+          warRoom.setLiveVideoElement(null);
+        }
+      });
+
       const room = useRoomStore.getState();
       const amHostNow =
         Boolean(room.selfId && room.hostMemberId === room.selfId) ||
@@ -130,6 +165,11 @@ export function SpatialRoom() {
       );
 
       return () => {
+        if (hideBarTimerRef.current !== null) {
+          window.clearTimeout(hideBarTimerRef.current);
+          hideBarTimerRef.current = null;
+        }
+        unsubStream();
         warRoom.dispose();
         sceneRef.current = null;
       };
@@ -151,6 +191,11 @@ export function SpatialRoom() {
 
   useEffect(() => {
     sceneRef.current?.updateScreen(planner, screenContent);
+    if (screenContent.kind === 'screenshare' && screenShareEngine.getActiveStream()) {
+      sceneRef.current?.setLiveVideoElement(screenShareEngine.getVideoElement());
+    } else if (screenContent.kind !== 'screenshare') {
+      sceneRef.current?.setLiveVideoElement(null);
+    }
   }, [planner, screenContent]);
 
   // Smooth WASD / Arrow keyboard movement loop (Host-only on stage in Auditorium!)
@@ -248,24 +293,94 @@ export function SpatialRoom() {
         </div>
       )}
 
-      {/* Subtle Floating Screen Anchor */}
-      <button
+      {/* Hover-Triggered Smart Board Floating Controls (Full Screen + Synced Slide Arrows) */}
+      <div
         ref={wbPillRef}
-        onClick={() => {
-          const cur = useRoomStore.getState().screenContent;
-          const tab = cur.kind === 'upload' ? 'upload' : cur.kind === 'note' ? 'write' : 'board';
-          useRoomStore.getState().setPlannerOpen(true, tab);
+        onMouseEnter={() => {
+          if (hideBarTimerRef.current !== null) {
+            window.clearTimeout(hideBarTimerRef.current);
+            hideBarTimerRef.current = null;
+          }
+          setScreenHovered(true);
+        }}
+        onMouseLeave={() => {
+          hideBarTimerRef.current = window.setTimeout(() => {
+            setScreenHovered(false);
+            hideBarTimerRef.current = null;
+          }, 260);
         }}
         style={{ opacity: 0, willChange: 'transform' }}
-        className="pointer-events-auto absolute top-0 left-0 flex items-center gap-1.5 rounded-full border border-teal-300/40 bg-[#1a252a]/90 px-3 py-1 text-[11px] font-semibold text-teal-200 shadow-lg backdrop-blur-md transition-colors hover:border-teal-300 hover:bg-teal-400 hover:text-slate-950"
+        className="pointer-events-auto absolute top-0 left-0 z-20 flex items-center gap-1.5 rounded-full border border-teal-300/40 bg-[#141c24]/92 px-2 py-1 shadow-2xl backdrop-blur-md transition-opacity duration-150"
       >
-        <LayoutDashboard className="h-3 w-3" />
-        {screenContent.kind === 'upload'
-          ? 'Viewing Upload'
-          : screenContent.kind === 'note'
-          ? 'Viewing Note'
-          : 'Board & Screen'}
-      </button>
+        {screenContent.kind === 'screenshare' && (
+          <span className="flex items-center gap-1 rounded-full bg-rose-500/25 px-2 py-0.5 text-[10px] font-bold text-rose-200">
+            <Radio className="h-3 w-3 animate-pulse" />
+            LIVE
+          </span>
+        )}
+
+        {screenContent.kind === 'upload' &&
+          (screenContent.pageCount ?? 1) > 1 && (
+            <div className="flex items-center gap-0.5 rounded-full bg-white/8 px-1 py-0.5">
+              {(meetingMode === 'conference' || isHost) && (
+                <button
+                  disabled={(screenContent.currentPage ?? 1) <= 1}
+                  onClick={() =>
+                    useRoomStore
+                      .getState()
+                      .setScreenPage((screenContent.currentPage ?? 1) - 1, screenContent.pageCount)
+                  }
+                  title="Previous page"
+                  className="rounded-full p-0.5 text-slate-200 hover:bg-teal-400 hover:text-slate-950 disabled:opacity-30"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                </button>
+              )}
+              <span className="px-1 font-mono text-[10px] font-bold text-teal-200">
+                {screenContent.currentPage ?? 1}/{screenContent.pageCount}
+              </span>
+              {(meetingMode === 'conference' || isHost) && (
+                <button
+                  disabled={(screenContent.currentPage ?? 1) >= (screenContent.pageCount ?? 1)}
+                  onClick={() =>
+                    useRoomStore
+                      .getState()
+                      .setScreenPage((screenContent.currentPage ?? 1) + 1, screenContent.pageCount)
+                  }
+                  title="Next page"
+                  className="rounded-full p-0.5 text-slate-200 hover:bg-teal-400 hover:text-slate-950 disabled:opacity-30"
+                >
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          )}
+
+        <button
+          onClick={() => useRoomStore.getState().setScreenFullscreen(true)}
+          className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
+            screenHovered || screenContent.kind === 'screenshare'
+              ? 'bg-teal-400 text-slate-950 shadow hover:bg-teal-300'
+              : 'bg-white/10 text-teal-200 hover:bg-teal-400 hover:text-slate-950'
+          }`}
+        >
+          <Maximize2 className="h-3 w-3" />
+          Full Screen
+        </button>
+
+        <button
+          onClick={() => {
+            const cur = useRoomStore.getState().screenContent;
+            const tab =
+              cur.kind === 'upload' ? 'upload' : cur.kind === 'note' ? 'write' : 'board';
+            useRoomStore.getState().setPlannerOpen(true, tab);
+          }}
+          className="flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-semibold text-slate-100 transition hover:bg-white/20"
+        >
+          <LayoutDashboard className="h-3 w-3" />
+          Board
+        </button>
+      </div>
 
       {/* Projected Roblox-Style Speech Bubbles & Compact Name Tags */}
       <div className="pointer-events-none absolute inset-0 overflow-hidden">
@@ -413,6 +528,8 @@ export function SpatialRoom() {
           </>
         )}
       </div>
+      {/* Full Screen Presentation / Smart Board Overlay */}
+      <ScreenFullscreenOverlay />
     </div>
   );
 }

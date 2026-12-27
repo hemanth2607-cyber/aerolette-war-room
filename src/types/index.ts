@@ -35,6 +35,8 @@ export type ScreenContent =
       url: string;
       uploadedBy: string;
       uploadedAt: number;
+      pageCount?: number;
+      currentPage?: number;
     }
   | {
       kind: 'note';
@@ -43,6 +45,12 @@ export type ScreenContent =
       theme: ScreenNoteTheme;
       updatedBy: string;
       updatedAt: number;
+    }
+  | {
+      kind: 'screenshare';
+      presenterId: string;
+      presenterName: string;
+      startedAt: number;
     };
 
 export interface ChairSlot {
@@ -250,7 +258,9 @@ export type RealtimeEvent =
     }
   | { type: 'chat:permission'; allowAudienceChat: boolean }
   | { type: 'screen:set'; content: ScreenContent }
+  | { type: 'screen:page'; page: number; pageCount?: number }
   | { type: 'host:changed'; hostMemberId: string }
   | { type: 'meeting:disbanded'; reason: string }
   | { type: 'sfx:play'; sfx: SoundEffectId; byName: string }
-  | { type: 'rtc:signal'; signal: SignalingMessage };
+  | { type: 'rtc:signal'; signal: SignalingMessage }
+  | { type: 'rtc:screen-signal'; signal: SignalingMessage };
