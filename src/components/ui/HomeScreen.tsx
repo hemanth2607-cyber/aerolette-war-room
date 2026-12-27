@@ -22,14 +22,26 @@ const SHOWCASE_SLIDES = [
   {
     title: 'Host stays in control',
     body: 'Transfer author rights to another teammate or disband the room cleanly when your meeting wraps up.',
+    image: '/home-slide-host.jpg',
+    alt: 'Meeting host passing a glowing golden key across the conference table',
+    topBadge: 'Host Controls',
+    bottomBadge: 'Transfer • Disband Anytime',
   },
   {
     title: 'Real-time 3D conference room',
     body: 'Walk around with WASD, pick from 10 seats, take the spotlight podium, and customize your avatar cosmetics live.',
+    image: '/home-room-preview.jpg',
+    alt: 'Aerolette War Room 3D isometric conference room preview',
+    topBadge: '3D Spatial Room',
+    bottomBadge: '10 Seats • Voice & Chat',
   },
   {
     title: 'Shared startup whiteboard',
     body: 'Click the front wall screen anytime to edit Aerolette’s phase gates, 4/mo pipeline, tasks, and pinned decisions.',
+    image: '/home-slide-whiteboard.jpg',
+    alt: 'Founders collaborating at a glowing Kanban strategy whiteboard',
+    topBadge: 'Live Whiteboard',
+    bottomBadge: 'Roadmap • Kanban • Decisions',
   },
 ];
 
@@ -545,21 +557,26 @@ export function HomeScreen() {
         {/* Right Column: Preview Card */}
         <section className="flex flex-col items-center lg:col-span-6">
           <div className="relative w-full max-w-[580px] overflow-hidden rounded-3xl border border-[#dbe8e5] bg-white p-2 shadow-[0_24px_60px_rgba(14,46,51,0.12)]">
-            <div className="relative aspect-[4/3] w-full overflow-hidden rounded-[20px]">
-              <img
-                src="/home-room-preview.jpg"
-                alt="Aerolette War Room 3D isometric conference room preview"
-                className="h-full w-full object-cover transition duration-700 hover:scale-[1.02]"
-              />
+            <div className="relative aspect-[4/3] w-full overflow-hidden rounded-[20px] bg-[#1c202c]">
+              {SHOWCASE_SLIDES.map((slide, idx) => (
+                <img
+                  key={slide.image}
+                  src={slide.image}
+                  alt={slide.alt}
+                  className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-700 ease-in-out ${
+                    idx === slideIdx ? 'opacity-100' : 'pointer-events-none opacity-0'
+                  }`}
+                />
+              ))}
               <div className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-[#0e2e33]/55 to-transparent" />
 
               <div className="absolute top-4 left-4 inline-flex items-center gap-1.5 rounded-full border border-white/40 bg-white/90 px-3 py-1 text-[11px] font-semibold text-[#0e2e33] backdrop-blur-md">
                 <Sparkles className="h-3 w-3 text-[#0f9d8f]" />
-                3D Spatial Room
+                {activeSlide.topBadge}
               </div>
               <div className="absolute right-4 bottom-4 inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-[#0e2e33]/70 px-3 py-1 text-[11px] font-medium text-white backdrop-blur-md">
                 <span className="h-1.5 w-1.5 rounded-full bg-[#5fe0cd]" />
-                10 Seats • Voice &amp; Chat
+                {activeSlide.bottomBadge}
               </div>
             </div>
           </div>
