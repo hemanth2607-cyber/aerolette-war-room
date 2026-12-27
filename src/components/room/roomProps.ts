@@ -79,44 +79,44 @@ export function buildWarRoomProps(
 ): RoomAnimatedRefs {
   const shadowTex = createContactShadowTexture();
 
-  // ---- Back architectural wall (cozy low studio corner wall) ----
+  // ---- Back architectural wall (spacious studio backdrop so edges don't interrupt camera) ----
   const backWall = new THREE.Mesh(
-    new RoundedBoxGeometry(16.6, 5.4, 0.55, 4, 0.16),
+    new RoundedBoxGeometry(24.0, 6.4, 0.55, 4, 0.16),
     clayMat('#393e4e', { roughness: 0.88 })
   );
-  backWall.position.set(0.1, 2.65, -5.85);
+  backWall.position.set(0.1, 3.15, -5.95);
   backWall.receiveShadow = true;
   scene.add(backWall);
 
   // Subtle rounded oak baseboard strip
   const baseboard = new THREE.Mesh(
-    new RoundedBoxGeometry(16.4, 0.28, 0.62, 3, 0.08),
+    new RoundedBoxGeometry(23.8, 0.28, 0.62, 3, 0.08),
     clayMat('#c79b73', { roughness: 0.72 })
   );
-  baseboard.position.set(0.1, 0.14, -5.82);
+  baseboard.position.set(0.1, 0.14, -5.92);
   baseboard.receiveShadow = true;
   scene.add(baseboard);
 
-  // Subtle wall trim rail on left & right edge
+  // Subtle wall trim rail on far left & right edge
   const leftPillar = new THREE.Mesh(
-    new RoundedBoxGeometry(0.45, 5.45, 0.7, 3, 0.14),
+    new RoundedBoxGeometry(0.45, 6.45, 0.7, 3, 0.14),
     clayMat('#464d63', { roughness: 0.8 })
   );
-  leftPillar.position.set(-8.15, 2.65, -5.82);
+  leftPillar.position.set(-11.85, 3.15, -5.92);
   leftPillar.castShadow = true;
   scene.add(leftPillar);
 
   const rightPillar = new THREE.Mesh(
-    new RoundedBoxGeometry(0.45, 5.45, 0.7, 3, 0.14),
+    new RoundedBoxGeometry(0.45, 6.45, 0.7, 3, 0.14),
     clayMat('#464d63', { roughness: 0.8 })
   );
-  rightPillar.position.set(8.35, 2.65, -5.82);
+  rightPillar.position.set(12.05, 3.15, -5.92);
   rightPillar.castShadow = true;
   scene.add(rightPillar);
 
   // ---- Floor placeholder (for raycast walking) ----
   const floorMesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(34, 28),
+    new THREE.PlaneGeometry(46, 38),
     new THREE.MeshBasicMaterial({ visible: false })
   );
   floorMesh.rotation.x = -Math.PI / 2;
@@ -126,7 +126,7 @@ export function buildWarRoomProps(
   // ---- Plush Rounded Rug (oriented straight along the 90-deg table + spaced 10 chairs) ----
   const rugTex = createRugTexture();
   const rug = new THREE.Mesh(
-    new RoundedBoxGeometry(7.0, 0.06, 8.8, 4, 0.03),
+    new RoundedBoxGeometry(8.2, 0.06, 9.8, 4, 0.03),
     new THREE.MeshStandardMaterial({
       map: rugTex,
       roughness: 0.96,

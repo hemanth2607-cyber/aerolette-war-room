@@ -46,11 +46,15 @@ export interface WarRoomSceneCallbacks {
   onHoverChange: (hint: HoverHint) => void;
 }
 
-const CONF_CAM_POS = new THREE.Vector3(0.4, 10.6, 15.2);
+const CONF_CAM_POS = new THREE.Vector3(0.4, 11.2, 16.4);
 const CONF_TARGET = new THREE.Vector3(0.3, 0.9, -0.2);
 
-const AUD_CAM_POS = new THREE.Vector3(-12.5, 11.8, 17.5);
-const AUD_TARGET = new THREE.Vector3(0.0, 2.6, 2.2);
+const AUD_HOST_CAM_POS = new THREE.Vector3(-12.5, 11.8, 18.8);
+const AUD_HOST_TARGET = new THREE.Vector3(0.0, 2.6, 1.5);
+
+// Forward-facing vantage for Auditorium audience members (stage + giant screen always in front)
+const AUD_AUDIENCE_CAM_POS = new THREE.Vector3(0.0, 8.4, 17.6);
+const AUD_AUDIENCE_TARGET = new THREE.Vector3(0.0, 3.1, -6.2);
 
 const SEAT_ELEV_MAP = new Map<string, number>();
 AUDITORIUM_SEATS.forEach((s) => SEAT_ELEV_MAP.set(s.id, s.elevation ?? 0));
@@ -83,6 +87,7 @@ export class WarRoomScene {
   private resizeObserver: ResizeObserver;
   private camGoalPos: THREE.Vector3 | null = null;
   private camGoalTarget: THREE.Vector3 | null = null;
+  private audienceViewLocked = false;
   private tempVec = new THREE.Vector3();
 
   constructor(
@@ -120,28 +125,33 @@ export class WarRoomScene {
     );
 
     this.camera = new THREE.PerspectiveCamera(
-      mode === 'auditorium' ? 40 : 34,
+      mode === 'auditorium' ? 42 : 34,
       width / height,
       0.2,
-      110
+      130
     );
-    this.camera.position.copy(mode === 'auditorium' ? AUD_CAM_POS : CONF_CAM_POS);
+    this.camera.position.copy(mode === 'auditorium' ? AUD_AUDIENCE_CAM_POS : CONF_CAM_POS);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
-    this.controls.target.copy(mode === 'auditorium' ? AUD_TARGET : CONF_TARGET);
+    this.controls.target.copy(mode === 'auditorium' ? AUD_AUDIENCE_TARGET : CONF_TARGET);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.08;
-    this.controls.minDistance = mode === 'auditorium' ? 9.5 : 7.2;
-    this.controls.maxDistance = mode === 'auditorium' ? 38.0 : 21.5;
+    this.controls.minDistance = mode === 'auditorium' ? 9.0 : 7.2;
+    this.controls.maxDistance = mode === 'auditorium' ? 36.0 : 27.0;
     this.controls.maxPolarAngle = Math.PI * 0.465;
     this.controls.minPolarAngle = Math.PI * 0.14;
     if (mode === 'conference') {
-      this.controls.minAzimuthAngle = -Math.PI * 0.34;
-      this.controls.maxAzimuthAngle = Math.PI * 0.34;
+      this.controls.minAzimuthAngle = -Math.PI * 0.36;
+      this.controls.maxAzimuthAngle = Math.PI * 0.36;
+    } else {
+      // Default to forward-facing angle until host identity is confirmed
+      this.controls.minAzimuthAngle = -Math.PI * 0.24;
+      this.controls.maxAzimuthAngle = Math.PI * 0.24;
     }
-    this.controls.enablePan = true;
+    this.controls.enablePan = mode === 'conference';
     this.controls.panSpeed = 0.65;
     this.controls.update();
+    this.audienceViewLocked = mode === 'auditorium';
 
     this.controls.addEventListener('start', () => {
       this.camGoalPos = null;
@@ -151,7 +161,7 @@ export class WarRoomScene {
     // ---- Matte Studio Floor ----
     const floorTex = createStudioFloorTexture();
     const studioFloor = new THREE.Mesh(
-      new THREE.PlaneGeometry(mode === 'auditorium' ? 90 : 58, mode === 'auditorium' ? 90 : 52),
+      new THREE.PlaneGeometry(mode === 'auditorium' ? 120 : 72, mode === 'auditorium' ? 120 : 64),
       new THREE.MeshStandardMaterial({
         map: floorTex,
         roughness: 0.94,
@@ -254,14 +264,56 @@ export class WarRoomScene {
     this.wbController.render(planner, this.hoveredWhiteboard, content);
   }
 
+  /** Restricts Auditorium audience to a forward-facing arc looking at the stage & screen. */
+  setAudienceViewLocked(locked: boolean): void {
+    if (this.mode !== 'auditorium') return;
+    const changed = this.audienceViewLocked !== locked;
+    this.audienceViewLocked = locked;
+
+    if (locked) {
+      this.controls.minAzimuthAngle = -Math.PI * 0.24;
+      this.controls.maxAzimuthAngle = Math.PI * 0.24;
+      this.controls.minPolarAngle = Math.PI * 0.26;
+      this.controls.maxPolarAngle = Math.PI * 0.47;
+      this.controls.minDistance = 8.0;
+      this.controls.maxDistance = 26.0;
+      this.controls.enablePan = false;
+      if (changed) {
+        this.camGoalPos = AUD_AUDIENCE_CAM_POS.clone();
+        this.camGoalTarget = AUD_AUDIENCE_TARGET.clone();
+      }
+    } else {
+      this.controls.minAzimuthAngle = -Infinity;
+      this.controls.maxAzimuthAngle = Infinity;
+      this.controls.minPolarAngle = Math.PI * 0.14;
+      this.controls.maxPolarAngle = Math.PI * 0.465;
+      this.controls.minDistance = 9.0;
+      this.controls.maxDistance = 36.0;
+      this.controls.enablePan = true;
+      if (changed) {
+        this.camGoalPos = AUD_HOST_CAM_POS.clone();
+        this.camGoalTarget = AUD_HOST_TARGET.clone();
+      }
+    }
+  }
+
   resetCamera(): void {
-    this.camGoalPos = (this.mode === 'auditorium' ? AUD_CAM_POS : CONF_CAM_POS).clone();
-    this.camGoalTarget = (this.mode === 'auditorium' ? AUD_TARGET : CONF_TARGET).clone();
+    if (this.mode === 'auditorium') {
+      this.camGoalPos = (
+        this.audienceViewLocked ? AUD_AUDIENCE_CAM_POS : AUD_HOST_CAM_POS
+      ).clone();
+      this.camGoalTarget = (
+        this.audienceViewLocked ? AUD_AUDIENCE_TARGET : AUD_HOST_TARGET
+      ).clone();
+    } else {
+      this.camGoalPos = CONF_CAM_POS.clone();
+      this.camGoalTarget = CONF_TARGET.clone();
+    }
   }
 
   focusStage(): void {
     if (this.mode === 'auditorium') {
-      this.camGoalPos = new THREE.Vector3(0, 5.2, 5.8);
+      this.camGoalPos = new THREE.Vector3(0, 5.4, 7.2);
       this.camGoalTarget = new THREE.Vector3(0, 2.2, -5.2);
     } else {
       this.camGoalPos = new THREE.Vector3(-1.4, 5.8, 5.4);
@@ -271,8 +323,8 @@ export class WarRoomScene {
 
   focusWhiteboard(): void {
     if (this.mode === 'auditorium') {
-      this.camGoalPos = new THREE.Vector3(0, 5.4, 7.6);
-      this.camGoalTarget = new THREE.Vector3(0, 4.9, -8.5);
+      this.camGoalPos = new THREE.Vector3(0, 5.6, 8.2);
+      this.camGoalTarget = new THREE.Vector3(0, 5.2, -10.3);
     } else {
       this.camGoalPos = new THREE.Vector3(1.05, 3.8, 4.6);
       this.camGoalTarget = new THREE.Vector3(1.05, 2.75, -5.0);
@@ -679,7 +731,7 @@ export class WarRoomScene {
     }
 
     if (this.mode === 'auditorium') {
-      this.tempVec.set(0, 8.45, -8.5);
+      this.tempVec.set(0, 9.1, -10.3);
     } else {
       this.tempVec.set(1.05, 4.92, -5.25);
     }

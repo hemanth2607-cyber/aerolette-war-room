@@ -8,7 +8,6 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { FOUNDING_TEAM } from '../../data/seed';
 import { usePlannerStore } from '../../store/plannerStore';
 import { useRoomStore } from '../../store/roomStore';
 import type { PipelineCard, PipelineStage } from '../../types';
@@ -27,13 +26,16 @@ export function PipelineTab() {
   const math = usePlannerStore((s) => s.planner.outreachMath);
   const members = useRoomStore((s) => s.members);
   const selfName =
-    useRoomStore((s) => s.members.find((m) => m.id === s.selfId)?.name) ??
-    FOUNDING_TEAM[0].name;
+    useRoomStore((s) => s.members.find((m) => m.id === s.selfId)?.name) ?? 'Host';
 
   const ownerNames = Array.from(
     new Set([
-      ...FOUNDING_TEAM.map((m) => m.name),
+      'Host',
+      'Product Lead',
+      'Growth Lead',
+      'Operations Lead',
       ...members.map((m) => m.name),
+      ...pipeline.map((c) => c.ownerName),
     ])
   );
 
@@ -46,7 +48,7 @@ export function PipelineTab() {
   const [formCompany, setFormCompany] = useState('');
   const [formContact, setFormContact] = useState('');
   const [formValue, setFormValue] = useState('Hybrid Build');
-  const [formOwner, setFormOwner] = useState(FOUNDING_TEAM[0].name);
+  const [formOwner, setFormOwner] = useState(selfName);
   const [formNextStep, setFormNextStep] = useState('');
 
   const projected = computeProjectedProjectsPerMonth(math);

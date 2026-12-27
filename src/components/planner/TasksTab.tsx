@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { Check, Pin, Plus, Trash2 } from 'lucide-react';
-import { FOUNDING_TEAM } from '../../data/seed';
 import { usePlannerStore } from '../../store/plannerStore';
 import { useRoomStore } from '../../store/roomStore';
 import type { TaskPriority } from '../../types';
@@ -9,11 +8,25 @@ import { createId, formatDateTime } from '../../utils/id';
 export function TasksTab() {
   const tasks = usePlannerStore((s) => s.planner.tasks);
   const decisions = usePlannerStore((s) => s.planner.decisions);
-  const self = useRoomStore((s) => s.members.find((m) => m.id === s.selfId));
-  const selfName = self?.name ?? 'Founder';
+  const members = useRoomStore((s) => s.members);
+  const selfId = useRoomStore((s) => s.selfId);
+  const self = members.find((m) => m.id === selfId);
+  const selfName = self?.name ?? 'Host';
+
+  const ownerOptions = Array.from(
+    new Set([
+      selfName,
+      'Host',
+      'Product Lead',
+      'Growth Lead',
+      'Operations Lead',
+      ...members.map((m) => m.name),
+      ...tasks.map((t) => t.assigneeName),
+    ])
+  );
 
   const [title, setTitle] = useState('');
-  const [assigneeName, setAssigneeName] = useState(FOUNDING_TEAM[0].name);
+  const [assigneeName, setAssigneeName] = useState(selfName);
   const [priority, setPriority] = useState<TaskPriority>('medium');
   const [dueLabel, setDueLabel] = useState('This Week');
   const [decisionText, setDecisionText] = useState('');
@@ -21,13 +34,12 @@ export function TasksTab() {
   const handleAddTask = (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
-    const preset =
-      FOUNDING_TEAM.find((p) => p.name === assigneeName) ?? FOUNDING_TEAM[0];
+    const memberMatch = members.find((m) => m.name === assigneeName);
     usePlannerStore.getState().addTask(
       {
         title: title.trim(),
-        assigneeName: preset.name,
-        assigneeColor: preset.avatarColor,
+        assigneeName,
+        assigneeColor: memberMatch?.avatarColor ?? '#0f9d8f',
         priority,
         dueLabel: dueLabel.trim() || 'TBD',
       },
@@ -70,7 +82,7 @@ export function TasksTab() {
             type="text"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            placeholder="Add action item for Hemanth, Mukila, Nethra, or Athithya…"
+            placeholder="Add a team action item…"
             className="w-full rounded-lg border border-white/10 bg-[#2a2f3e] px-2.5 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
           />
           <div className="flex flex-wrap gap-1.5">
@@ -79,9 +91,9 @@ export function TasksTab() {
               onChange={(e) => setAssigneeName(e.target.value)}
               className="rounded-lg border border-white/10 bg-[#2a2f3e] px-2 py-1 text-[11px] text-white focus:outline-none"
             >
-              {FOUNDING_TEAM.map((m) => (
-                <option key={m.id} value={m.name}>
-                  {m.name}
+              {ownerOptions.map((name) => (
+                <option key={name} value={name}>
+                  {name}
                 </option>
               ))}
             </select>
@@ -150,21 +162,21 @@ export function TasksTab() {
                   <select
                     value={task.assigneeName}
                     onChange={(e) => {
-                      const preset = FOUNDING_TEAM.find((p) => p.name === e.target.value);
+                      const match = members.find((m) => m.name === e.target.value);
                       usePlannerStore.getState().updateTask(
                         task.id,
                         {
                           assigneeName: e.target.value,
-                          assigneeColor: preset?.avatarColor ?? '#65b5ff',
+                          assigneeColor: match?.avatarColor ?? task.assigneeColor,
                         },
                         selfName
                       );
                     }}
                     className="rounded-md border border-white/10 bg-white/6 px-1.5 py-0.5 text-[10px] font-semibold text-slate-200 focus:outline-none"
                   >
-                    {FOUNDING_TEAM.map((m) => (
-                      <option key={m.id} value={m.name} className="bg-[#232735]">
-                        {m.name}
+                    {ownerOptions.map((name) => (
+                      <option key={name} value={name} className="bg-[#232735]">
+                        {name}
                       </option>
                     ))}
                   </select>

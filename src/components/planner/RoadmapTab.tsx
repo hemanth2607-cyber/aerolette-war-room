@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { Check, Monitor, Plus, Trash2 } from 'lucide-react';
-import { FOUNDING_TEAM } from '../../data/seed';
 import { usePlannerStore } from '../../store/plannerStore';
 import { useRoomStore } from '../../store/roomStore';
 import type { PhaseStatus } from '../../types';
@@ -21,8 +20,20 @@ const STATUS_STYLE: Record<PhaseStatus, string> = {
 export function RoadmapTab() {
   const planner = usePlannerStore((s) => s.planner);
   const screenContent = useRoomStore((s) => s.screenContent);
+  const members = useRoomStore((s) => s.members);
   const selfName =
-    useRoomStore((s) => s.members.find((m) => m.id === s.selfId)?.name) ?? 'Founder';
+    useRoomStore((s) => s.members.find((m) => m.id === s.selfId)?.name) ?? 'Host';
+
+  const leadOptions = Array.from(
+    new Set([
+      'Host',
+      'Product Lead',
+      'Growth Lead',
+      'Operations Lead',
+      ...members.map((m) => m.name),
+      ...planner.phases.map((p) => p.ownerName),
+    ])
+  );
 
   const [addingFor, setAddingFor] = useState<string | null>(null);
   const [newItem, setNewItem] = useState('');
@@ -107,16 +118,16 @@ export function RoadmapTab() {
                   value={phase.ownerName}
                   onChange={(e) => {
                     const name = e.target.value;
-                    const match = FOUNDING_TEAM.find((m) => m.name === name);
+                    const match = members.find((m) => m.name === name);
                     usePlannerStore
                       .getState()
                       .updatePhase(phase.id, { ownerName: name, ownerId: match?.id ?? phase.ownerId }, selfName);
                   }}
                   className="bg-transparent text-[11px] font-medium text-slate-300 focus:outline-none"
                 >
-                  {FOUNDING_TEAM.map((m) => (
-                    <option key={m.id} value={m.name} className="bg-[#232735] text-white">
-                      Lead: {m.name}
+                  {leadOptions.map((name) => (
+                    <option key={name} value={name} className="bg-[#232735] text-white">
+                      Lead: {name}
                     </option>
                   ))}
                 </select>

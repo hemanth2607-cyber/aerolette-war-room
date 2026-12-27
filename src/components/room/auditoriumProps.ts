@@ -63,69 +63,69 @@ export function buildAuditoriumRoom(
   const wallMat = clayMat('#474c56', { roughness: 0.88 });
   const trimMat = clayMat('#b89268', { roughness: 0.72 });
 
-  // Back wall behind giant stage screen
+  // Back wall behind giant stage screen (pushed generously back so walls never interrupt camera)
   const stageBackWall = new THREE.Mesh(
-    new RoundedBoxGeometry(30.5, 11.5, 0.7, 3, 0.12),
+    new RoundedBoxGeometry(42.6, 14.5, 0.7, 3, 0.12),
     wallMat
   );
-  stageBackWall.position.set(0, 5.4, -9.2);
+  stageBackWall.position.set(0, 7.0, -11.0);
   stageBackWall.receiveShadow = true;
   scene.add(stageBackWall);
 
-  // Side acoustic paneled walls
-  [-15.2, 15.2].forEach((wx) => {
+  // Side acoustic paneled walls (widened to ±21.0 with deep rear clearance to z = +33.0)
+  [-21.0, 21.0].forEach((wx) => {
     const wall = new THREE.Mesh(
-      new RoundedBoxGeometry(0.7, 11.5, 32.5, 3, 0.12),
+      new RoundedBoxGeometry(0.7, 14.5, 44.0, 3, 0.12),
       wallMat
     );
-    wall.position.set(wx, 5.4, 6.8);
+    wall.position.set(wx, 7.0, 11.0);
     wall.receiveShadow = true;
     scene.add(wall);
 
     // Subtle oak acoustic cornice rail (echoes reference photo)
     const rail = new THREE.Mesh(
-      new RoundedBoxGeometry(0.95, 0.36, 32.0, 2, 0.06),
+      new RoundedBoxGeometry(0.95, 0.38, 43.2, 2, 0.06),
       trimMat
     );
-    rail.position.set(wx > 0 ? wx - 0.18 : wx + 0.18, 6.2, 6.8);
+    rail.position.set(wx > 0 ? wx - 0.18 : wx + 0.18, 7.6, 11.0);
     scene.add(rail);
 
     // Acoustic panel groove accents
-    for (let z = -4; z <= 18; z += 4.5) {
+    for (let z = -6; z <= 27; z += 5.2) {
       const panel = new THREE.Mesh(
-        new RoundedBoxGeometry(0.18, 4.4, 3.8, 2, 0.05),
+        new RoundedBoxGeometry(0.18, 5.2, 4.3, 2, 0.05),
         clayMat('#535864', { roughness: 0.9 })
       );
-      panel.position.set(wx > 0 ? wx - 0.42 : wx + 0.42, 3.6, z);
+      panel.position.set(wx > 0 ? wx - 0.42 : wx + 0.42, 4.2, z);
       scene.add(panel);
     }
   });
 
   // Glowing cool-blue control/observation window on left side wall (straight from reference!)
   const boothWindow = new THREE.Mesh(
-    new RoundedBoxGeometry(0.24, 1.35, 3.6, 2, 0.06),
+    new RoundedBoxGeometry(0.24, 1.5, 4.0, 2, 0.06),
     clayMat('#8ec5ff', { emissive: '#65b5ff', emissiveIntensity: 0.45, roughness: 0.15 })
   );
-  boothWindow.position.set(-14.78, 5.1, 8.5);
+  boothWindow.position.set(-20.58, 6.2, 10.5);
   scene.add(boothWindow);
 
-  // Overhead warm ceiling light baffles (matching the reference photo's ceiling trusses!)
-  for (let i = 0; i < 4; i++) {
-    const bz = -3.0 + i * 6.2;
+  // Overhead warm ceiling light baffles raised generously so they never obstruct camera views
+  for (let i = 0; i < 5; i++) {
+    const bz = -4.5 + i * 7.2;
     const baffle = new THREE.Mesh(
-      new RoundedBoxGeometry(24, 0.35, 2.2, 2, 0.08),
+      new RoundedBoxGeometry(36, 0.38, 2.3, 2, 0.08),
       clayMat('#bfa281', { roughness: 0.78 })
     );
-    baffle.position.set(0, 11.4, bz);
+    baffle.position.set(0, 14.0, bz);
     scene.add(baffle);
 
-    // Tiny warm glowing downlights per baffle
-    [-8, -2.5, 2.5, 8].forEach((lx) => {
+    // Warm glowing downlights per baffle
+    [-12, -4, 4, 12].forEach((lx) => {
       const dot = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.28, 0.28, 0.1, 16),
-        clayMat('#fff4d4', { emissive: '#ffdf9e', emissiveIntensity: 1.5, roughness: 0.1 })
+        new THREE.CylinderGeometry(0.3, 0.3, 0.1, 16),
+        clayMat('#fff4d4', { emissive: '#ffdf9e', emissiveIntensity: 1.45, roughness: 0.1 })
       );
-      dot.position.set(lx, 11.2, bz);
+      dot.position.set(lx, 13.78, bz);
       scene.add(dot);
     });
   }
@@ -239,33 +239,32 @@ export function buildAuditoriumRoom(
 
   // ---- Giant Front Wall Presentation Screen ----
   const screenGroup = new THREE.Group();
-  screenGroup.position.set(0, 5.15, -8.72);
+  screenGroup.position.set(0, 5.45, -10.5);
   scene.add(screenGroup);
 
   const whiteboardFrame = new THREE.Mesh(
-    new RoundedBoxGeometry(13.2, 6.0, 0.28, 3, 0.12),
+    new RoundedBoxGeometry(14.8, 6.7, 0.28, 3, 0.12),
     clayMat('#1e222e', { roughness: 0.48 })
   );
   whiteboardFrame.castShadow = true;
-  scene.add(screenGroup);
   screenGroup.add(whiteboardFrame);
 
   const whiteboardScreen = new THREE.Mesh(
-    new THREE.PlaneGeometry(12.5, 5.46),
+    new THREE.PlaneGeometry(14.0, 6.12),
     new THREE.MeshStandardMaterial({
       map: screenTexture,
       roughness: 0.3,
       metalness: 0.02,
       emissive: new THREE.Color('#eef6ff'),
       emissiveMap: screenTexture,
-      emissiveIntensity: 0.32,
+      emissiveIntensity: 0.34,
     })
   );
   whiteboardScreen.position.z = 0.16;
   screenGroup.add(whiteboardScreen);
 
   const whiteboardHoverGlow = new THREE.Mesh(
-    new RoundedBoxGeometry(13.5, 6.3, 0.08, 3, 0.14),
+    new RoundedBoxGeometry(15.1, 7.0, 0.08, 3, 0.14),
     new THREE.MeshBasicMaterial({
       color: '#5fe0cd',
       transparent: true,
@@ -281,7 +280,7 @@ export function buildAuditoriumRoom(
     const elev = r * AUDITORIUM_TIER_STEP;
     if (elev > 0.01) {
       const riser = new THREE.Mesh(
-        new THREE.BoxGeometry(28.6, elev, AUDITORIUM_ROW_Z_STEP),
+        new THREE.BoxGeometry(34.0, elev, AUDITORIUM_ROW_Z_STEP),
         clayMat(r % 2 === 0 ? '#3a3e48' : '#353942', { roughness: 0.92 })
       );
       riser.position.set(0, elev / 2, z);

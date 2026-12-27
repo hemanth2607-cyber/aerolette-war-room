@@ -32,6 +32,8 @@ export function SpatialRoom() {
   const [, setBubbleTick] = useState(0);
 
   const members = useRoomStore((s) => s.members);
+  const selfId = useRoomStore((s) => s.selfId);
+  const isCreatedHost = useRoomStore((s) => s.isCreatedHost);
   const meetingMode = useRoomStore((s) => s.meetingMode);
   const hostMemberId = useRoomStore((s) => s.hostMemberId);
   const activeSpeakerId = useRoomStore((s) => s.activeSpeakerId);
@@ -40,6 +42,10 @@ export function SpatialRoom() {
   const screenContent = useRoomStore((s) => s.screenContent);
   const speechBubbles = useRoomStore((s) => s.speechBubbles);
   const planner = usePlannerStore((s) => s.planner);
+
+  const isHost =
+    Boolean(selfId && hostMemberId === selfId) || (!hostMemberId && isCreatedHost);
+  const isAuditoriumAudience = meetingMode === 'auditorium' && !isHost;
 
   // Expire Roblox-style speech bubbles smoothly without polling when idle
   useEffect(() => {
@@ -112,13 +118,15 @@ export function SpatialRoom() {
       });
 
       sceneRef.current = warRoom;
-      warRoom.updateMembers(
-        useRoomStore.getState().members,
-        useRoomStore.getState().activeSpeakerId
-      );
+      const room = useRoomStore.getState();
+      const amHostNow =
+        Boolean(room.selfId && room.hostMemberId === room.selfId) ||
+        (!room.hostMemberId && room.isCreatedHost);
+      warRoom.setAudienceViewLocked(room.meetingMode === 'auditorium' && !amHostNow);
+      warRoom.updateMembers(room.members, room.activeSpeakerId);
       warRoom.updateScreen(
         usePlannerStore.getState().planner,
-        useRoomStore.getState().screenContent
+        room.screenContent
       );
 
       return () => {
@@ -132,6 +140,10 @@ export function SpatialRoom() {
       return undefined;
     }
   }, [meetingMode]);
+
+  useEffect(() => {
+    sceneRef.current?.setAudienceViewLocked(isAuditoriumAudience);
+  }, [isAuditoriumAudience]);
 
   useEffect(() => {
     sceneRef.current?.updateMembers(members, activeSpeakerId);
@@ -385,7 +397,11 @@ export function SpatialRoom() {
       {/* Subtle Bottom-Left Controls Hint */}
       <div className="pointer-events-none absolute bottom-22 left-3 z-10 hidden items-center gap-2 rounded-xl border border-white/10 bg-[#232735]/72 px-3 py-1.5 text-[11px] text-slate-300 backdrop-blur-md md:flex">
         {meetingMode === 'auditorium' ? (
-          <span>Townhall Auditorium • Up to 150 seats • Drag to look around</span>
+          <span>
+            {isAuditoriumAudience
+              ? 'Townhall Auditorium • Front-facing view toward stage & screen'
+              : 'Townhall Auditorium (Host) • WASD to walk stage • Full hall camera'}
+          </span>
         ) : (
           <>
             <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] text-white">
