@@ -1344,6 +1344,7 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
       switch (event.type) {
         case 'member:upsert': {
           if (!isValidMember(event.member) || event.member.id === selfId) return;
+          const wasPresent = get().members.some((m) => m.id === event.member.id);
           set((s) => {
             const exists = s.members.some((m) => m.id === event.member.id);
             const incoming: RoomMember = {
@@ -1358,6 +1359,12 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
                 : [...s.members, incoming],
             };
           });
+          if (!wasPresent) {
+            pushSystemMessageLocal(
+              `${event.member.name} (${event.member.role}) joined the War Room.`,
+              false
+            );
+          }
           break;
         }
         case 'member:patch': {
@@ -1374,6 +1381,7 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
           break;
         }
         case 'member:remove': {
+          const departing = get().members.find((m) => m.id === event.id && !m.isSelf);
           set((s) => {
             const nextTyping = { ...s.typingUsers };
             delete nextTyping[event.id];
@@ -1383,6 +1391,12 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
               activeSpeakerId: s.activeSpeakerId === event.id ? null : s.activeSpeakerId,
             };
           });
+          if (departing) {
+            pushSystemMessageLocal(
+              `${departing.name} (${departing.role}) left the War Room.`,
+              false
+            );
+          }
           break;
         }
         case 'stage:set': {
