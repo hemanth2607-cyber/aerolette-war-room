@@ -88,8 +88,68 @@ export const ROOM_OBSTACLES: RoomObstacle[] = [
   })),
 ];
 
-// Matches the 1.26x scaled avatar shoulders/arms/feet cleanly
 export const AVATAR_RADIUS = 0.56;
+
+/* ---------------- Townhall Auditorium Layout (150 Audience Seats + Raised Oak Stage) ---------------- */
+
+export const AUDITORIUM_MAX_AUDIENCE = 150;
+
+export const AUDITORIUM_STAGE = {
+  centerX: 0,
+  centerZ: -5.4,
+  width: 15.2,
+  depth: 5.8,
+  elevation: 0.92,
+  // Walkable bounds on top of the spacious wooden stage (speaker only)
+  minX: -6.7,
+  maxX: 6.7,
+  minZ: -7.5,
+  maxZ: -3.2,
+  spawnPos: { x: 0, z: -5.1 },
+  spawnRotation: 0, // faces +Z straight out toward the 150-seat audience
+};
+
+export const AUDITORIUM_ROWS = 10;
+export const AUDITORIUM_ROW_Z_START = 0.9;
+export const AUDITORIUM_ROW_Z_STEP = 2.05;
+export const AUDITORIUM_TIER_STEP = 0.34;
+export const AUDITORIUM_SEAT_X_SPACING = 1.42;
+
+/**
+ * 150 audience seats arranged in 10 gently tiered stadium rows × 15 seats per row:
+ * [5 Left]  <stair aisle>  [5 Center]  <stair aisle>  [5 Right]
+ */
+function buildAuditoriumSeats(): ChairSlot[] {
+  const slots: ChairSlot[] = [];
+  // X centers for each block with crisp spacious stair aisles between blocks
+  const xPositions: number[] = [
+    // Left block (5)
+    -11.84, -10.42, -9.0, -7.58, -6.16,
+    // Center block (5)
+    -2.84, -1.42, 0, 1.42, 2.84,
+    // Right block (5)
+    6.16, 7.58, 9.0, 10.42, 11.84,
+  ];
+  for (let r = 0; r < AUDITORIUM_ROWS; r++) {
+    const z = AUDITORIUM_ROW_Z_START + r * AUDITORIUM_ROW_Z_STEP;
+    const elevation = r * AUDITORIUM_TIER_STEP;
+    for (let c = 0; c < xPositions.length; c++) {
+      const idx = r * xPositions.length + c + 1;
+      const rowLetter = String.fromCharCode(65 + r);
+      slots.push({
+        id: `aud-${idx}`,
+        label: `${rowLetter}${c + 1}`,
+        position: { x: xPositions[c], z },
+        elevation,
+        rotation: Math.PI, // faces -Z straight toward the center stage & big screen
+        accentColor: '#5c6270',
+      });
+    }
+  }
+  return slots;
+}
+
+export const AUDITORIUM_SEATS: ChairSlot[] = buildAuditoriumSeats();
 
 /**
  * 10 chairs arranged cleanly: 5 on the left side, 5 on the right side, zero at front/back ends.

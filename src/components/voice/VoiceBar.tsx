@@ -28,8 +28,11 @@ export function VoiceBar() {
   const selfId = useRoomStore((s) => s.selfId);
   const hostMemberId = useRoomStore((s) => s.hostMemberId);
   const isCreatedHost = useRoomStore((s) => s.isCreatedHost);
+  const meetingMode = useRoomStore((s) => s.meetingMode);
+  const allowAudienceChat = useRoomStore((s) => s.allowAudienceChat);
   const members = useRoomStore((s) => s.members);
   const isHost = Boolean(selfId && hostMemberId === selfId) || (!hostMemberId && isCreatedHost);
+  const isAudienceOnly = meetingMode === 'auditorium' && !isHost;
   const activeSpeakerId = useRoomStore((s) => s.activeSpeakerId);
   const voiceMode = useRoomStore((s) => s.voiceMode);
   const pushToTalk = useRoomStore((s) => s.pushToTalk);
@@ -227,65 +230,74 @@ export function VoiceBar() {
 
       {/* Main Floating Voice Bar */}
       <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 rounded-full border border-white/15 bg-[#202432]/90 px-2.5 py-2 shadow-2xl backdrop-blur-xl">
-        {/* Voice / Chat-Only Mode Toggle */}
-        <button
-          onClick={() => void handleToggleVoiceMode()}
-          title="Switch between Chat-Only and Voice-Enabled WebRTC mode"
-          className={`flex items-center gap-1.5 rounded-full px-3 py-2 text-xs font-semibold transition ${
-            voiceMode === 'voice'
-              ? 'bg-emerald-400/20 text-emerald-200 ring-1 ring-emerald-400/40 hover:bg-emerald-400/30'
-              : 'bg-white/8 text-slate-200 hover:bg-white/14'
-          }`}
-        >
-          {voiceMode === 'voice' ? (
-            <>
-              <Radio className="h-3.5 w-3.5 animate-pulse text-emerald-300" />
-              <span className="hidden sm:inline">Voice On</span>
-            </>
-          ) : (
-            <>
-              <MessageSquare className="h-3.5 w-3.5 text-sky-300" />
-              <span className="hidden sm:inline">Chat-Only</span>
-            </>
-          )}
-        </button>
+        {/* Voice / Chat-Only Mode Toggle (hidden for Auditorium audience — Host speaks only) */}
+        {isAudienceOnly ? (
+          <span className="flex items-center gap-1.5 rounded-full bg-white/8 px-3 py-2 text-[11px] font-semibold text-slate-300">
+            <Headphones className="h-3.5 w-3.5 text-teal-300" />
+            <span>Listening</span>
+          </span>
+        ) : (
+          <>
+            <button
+              onClick={() => void handleToggleVoiceMode()}
+              title="Switch between Chat-Only and Voice-Enabled mode"
+              className={`flex items-center gap-1.5 rounded-full px-3 py-2 text-xs font-semibold transition ${
+                voiceMode === 'voice'
+                  ? 'bg-emerald-400/20 text-emerald-200 ring-1 ring-emerald-400/40 hover:bg-emerald-400/30'
+                  : 'bg-white/8 text-slate-200 hover:bg-white/14'
+              }`}
+            >
+              {voiceMode === 'voice' ? (
+                <>
+                  <Radio className="h-3.5 w-3.5 animate-pulse text-emerald-300" />
+                  <span className="hidden sm:inline">Voice On</span>
+                </>
+              ) : (
+                <>
+                  <MessageSquare className="h-3.5 w-3.5 text-sky-300" />
+                  <span className="hidden sm:inline">Chat-Only</span>
+                </>
+              )}
+            </button>
 
-        <div className="mx-0.5 h-6 w-px bg-white/12" />
+            <div className="mx-0.5 h-6 w-px bg-white/12" />
 
-        {/* Mic Mute / Unmute */}
-        <button
-          onClick={() => void handleMicClick()}
-          title={self.isMuted ? 'Unmute microphone' : 'Mute microphone'}
-          className={`flex h-9 w-9 items-center justify-center rounded-full transition ${
-            self.isMuted || voiceMode === 'chat-only'
-              ? 'bg-rose-500/20 text-rose-300 hover:bg-rose-500/30'
-              : self.isSpeaking
-              ? 'bg-emerald-400 text-slate-950 ring-4 ring-emerald-400/30'
-              : 'bg-emerald-400/20 text-emerald-200 hover:bg-emerald-400/30'
-          }`}
-        >
-          {self.isMuted || voiceMode === 'chat-only' ? (
-            <MicOff className="h-4 w-4" />
-          ) : (
-            <Mic className="h-4 w-4" />
-          )}
-        </button>
+            {/* Mic Mute / Unmute */}
+            <button
+              onClick={() => void handleMicClick()}
+              title={self.isMuted ? 'Unmute microphone' : 'Mute microphone'}
+              className={`flex h-9 w-9 items-center justify-center rounded-full transition ${
+                self.isMuted || voiceMode === 'chat-only'
+                  ? 'bg-rose-500/20 text-rose-300 hover:bg-rose-500/30'
+                  : self.isSpeaking
+                  ? 'bg-emerald-400 text-slate-950 ring-4 ring-emerald-400/30'
+                  : 'bg-emerald-400/20 text-emerald-200 hover:bg-emerald-400/30'
+              }`}
+            >
+              {self.isMuted || voiceMode === 'chat-only' ? (
+                <MicOff className="h-4 w-4" />
+              ) : (
+                <Mic className="h-4 w-4" />
+              )}
+            </button>
 
-        {/* Push-to-Talk Toggle */}
-        <button
-          onClick={() => useRoomStore.getState().setPushToTalk(!pushToTalk)}
-          title={pushToTalk ? 'Push-to-Talk ON (hold Space)' : 'Enable Push-to-Talk (Space)'}
-          className={`flex items-center gap-1 rounded-full px-2.5 py-2 text-[11px] font-semibold transition ${
-            pushToTalk
-              ? pttActive
-                ? 'bg-emerald-400 text-slate-950'
-                : 'bg-sky-400/20 text-sky-200 ring-1 ring-sky-400/40'
-              : 'bg-white/6 text-slate-300 hover:bg-white/12'
-          }`}
-        >
-          <Volume2 className="h-3.5 w-3.5" />
-          <span className="hidden md:inline">{pushToTalk ? 'PTT (Space)' : 'PTT'}</span>
-        </button>
+            {/* Push-to-Talk Toggle */}
+            <button
+              onClick={() => useRoomStore.getState().setPushToTalk(!pushToTalk)}
+              title={pushToTalk ? 'Push-to-Talk ON (hold Space)' : 'Enable Push-to-Talk (Space)'}
+              className={`flex items-center gap-1 rounded-full px-2.5 py-2 text-[11px] font-semibold transition ${
+                pushToTalk
+                  ? pttActive
+                    ? 'bg-emerald-400 text-slate-950'
+                    : 'bg-sky-400/20 text-sky-200 ring-1 ring-sky-400/40'
+                  : 'bg-white/6 text-slate-300 hover:bg-white/12'
+              }`}
+            >
+              <Volume2 className="h-3.5 w-3.5" />
+              <span className="hidden md:inline">{pushToTalk ? 'PTT (Space)' : 'PTT'}</span>
+            </button>
+          </>
+        )}
 
         {/* Deafen / Audio Output */}
         <button
@@ -315,63 +327,82 @@ export function VoiceBar() {
 
         <div className="mx-0.5 h-6 w-px bg-white/12" />
 
-        {/* Take Stage / Return to Seat */}
-        <button
-          onClick={() =>
-            isSelfOnStage
-              ? useRoomStore.getState().returnToSeat()
-              : useRoomStore.getState().takeStage()
-          }
-          className={`flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-bold transition ${
-            isSelfOnStage
-              ? 'bg-amber-400 text-slate-950 shadow-lg shadow-amber-400/25 hover:bg-amber-300'
-              : 'bg-sky-400 text-slate-950 shadow-lg shadow-sky-400/20 hover:bg-sky-300'
-          }`}
-        >
-          {isSelfOnStage ? (
-            <>
-              <Armchair className="h-3.5 w-3.5" />
-              <span>Return to Seat</span>
-            </>
-          ) : (
-            <>
-              <Presentation className="h-3.5 w-3.5" />
-              <span>Take Stage</span>
-            </>
-          )}
-        </button>
+        {meetingMode === 'auditorium' ? (
+          isHost && (
+            <button
+              onClick={() => useRoomStore.getState().setAllowAudienceChat(!allowAudienceChat)}
+              title="Toggle whether audience members can send chat messages"
+              className={`flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-bold transition ${
+                allowAudienceChat
+                  ? 'bg-emerald-400/25 text-emerald-200 ring-1 ring-emerald-400/40 hover:bg-emerald-400/35'
+                  : 'bg-amber-400/25 text-amber-200 ring-1 ring-amber-400/40 hover:bg-amber-400/35'
+              }`}
+            >
+              <MessageSquare className="h-3.5 w-3.5" />
+              <span>{allowAudienceChat ? 'Chat Open' : 'Chat Locked'}</span>
+            </button>
+          )
+        ) : (
+          <>
+            {/* Take Stage / Return to Seat */}
+            <button
+              onClick={() =>
+                isSelfOnStage
+                  ? useRoomStore.getState().returnToSeat()
+                  : useRoomStore.getState().takeStage()
+              }
+              className={`flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-bold transition ${
+                isSelfOnStage
+                  ? 'bg-amber-400 text-slate-950 shadow-lg shadow-amber-400/25 hover:bg-amber-300'
+                  : 'bg-sky-400 text-slate-950 shadow-lg shadow-sky-400/20 hover:bg-sky-300'
+              }`}
+            >
+              {isSelfOnStage ? (
+                <>
+                  <Armchair className="h-3.5 w-3.5" />
+                  <span>Return to Seat</span>
+                </>
+              ) : (
+                <>
+                  <Presentation className="h-3.5 w-3.5" />
+                  <span>Take Stage</span>
+                </>
+              )}
+            </button>
 
-        {/* Raise Hand + Queue Badge */}
-        <div className="relative flex items-center">
-          <button
-            onClick={() => useRoomStore.getState().toggleRaiseHand()}
-            className={`flex items-center gap-1.5 rounded-full px-3 py-2 text-xs font-semibold transition ${
-              self.handRaisedAt
-                ? 'bg-amber-400/25 text-amber-200 ring-1 ring-amber-400/50'
-                : 'bg-white/8 text-slate-200 hover:bg-white/14'
-            }`}
-          >
-            <Hand className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">
-              {self.handRaisedAt ? 'Hand Up' : 'Raise Hand'}
-            </span>
-          </button>
+            {/* Raise Hand + Queue Badge */}
+            <div className="relative flex items-center">
+              <button
+                onClick={() => useRoomStore.getState().toggleRaiseHand()}
+                className={`flex items-center gap-1.5 rounded-full px-3 py-2 text-xs font-semibold transition ${
+                  self.handRaisedAt
+                    ? 'bg-amber-400/25 text-amber-200 ring-1 ring-amber-400/50'
+                    : 'bg-white/8 text-slate-200 hover:bg-white/14'
+                }`}
+              >
+                <Hand className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">
+                  {self.handRaisedAt ? 'Hand Up' : 'Raise Hand'}
+                </span>
+              </button>
 
-          <button
-            onClick={() => {
-              setShowQueue((v) => !v);
-              setShowSoundboard(false);
-            }}
-            title="View raise-hand speaker queue"
-            className={`ml-1 flex h-7 min-w-7 items-center justify-center rounded-full px-1.5 text-[11px] font-bold transition ${
-              handQueue.length > 0
-                ? 'bg-amber-400 text-slate-950 hover:bg-amber-300'
-                : 'bg-white/8 text-slate-400 hover:bg-white/14 hover:text-white'
-            }`}
-          >
-            {handQueue.length}
-          </button>
-        </div>
+              <button
+                onClick={() => {
+                  setShowQueue((v) => !v);
+                  setShowSoundboard(false);
+                }}
+                title="View raise-hand speaker queue"
+                className={`ml-1 flex h-7 min-w-7 items-center justify-center rounded-full px-1.5 text-[11px] font-bold transition ${
+                  handQueue.length > 0
+                    ? 'bg-amber-400 text-slate-950 hover:bg-amber-300'
+                    : 'bg-white/8 text-slate-400 hover:bg-white/14 hover:text-white'
+                }`}
+              >
+                {handQueue.length}
+              </button>
+            </div>
+          </>
+        )}
 
         <div className="mx-0.5 h-6 w-px bg-white/12" />
 

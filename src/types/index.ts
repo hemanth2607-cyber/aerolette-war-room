@@ -20,10 +20,37 @@ export interface Vec2 {
   z: number;
 }
 
+export type MeetingMode = 'conference' | 'auditorium';
+
+export type ScreenNoteTheme = 'slate' | 'light' | 'sky';
+
+export type ScreenContent =
+  | { kind: 'planner' }
+  | {
+      kind: 'upload';
+      id: string;
+      fileName: string;
+      mimeType: string;
+      size: number;
+      url: string;
+      uploadedBy: string;
+      uploadedAt: number;
+    }
+  | {
+      kind: 'note';
+      title: string;
+      body: string;
+      theme: ScreenNoteTheme;
+      updatedBy: string;
+      updatedAt: number;
+    };
+
 export interface ChairSlot {
   id: string;
   label: string;
   position: Vec2;
+  /** Optional floor/tier height for stepped auditorium seating */
+  elevation?: number;
   /** Facing angle in radians (0 = +Z toward front/camera, Math.PI = -Z toward whiteboard) */
   rotation: number;
   accentColor: string;
@@ -217,7 +244,12 @@ export type RealtimeEvent =
       messages: ChatMessage[];
       planner: PlannerStateData;
       activeSpeakerId: string | null;
+      meetingMode?: MeetingMode;
+      allowAudienceChat?: boolean;
+      screenContent?: ScreenContent;
     }
+  | { type: 'chat:permission'; allowAudienceChat: boolean }
+  | { type: 'screen:set'; content: ScreenContent }
   | { type: 'host:changed'; hostMemberId: string }
   | { type: 'meeting:disbanded'; reason: string }
   | { type: 'sfx:play'; sfx: SoundEffectId; byName: string }

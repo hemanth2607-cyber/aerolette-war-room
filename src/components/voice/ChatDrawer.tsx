@@ -15,7 +15,14 @@ export function ChatDrawer() {
   const isChatOpen = useRoomStore((s) => s.isChatOpen);
   const messages = useRoomStore((s) => s.messages);
   const selfId = useRoomStore((s) => s.selfId);
+  const hostMemberId = useRoomStore((s) => s.hostMemberId);
+  const isCreatedHost = useRoomStore((s) => s.isCreatedHost);
+  const meetingMode = useRoomStore((s) => s.meetingMode);
+  const allowAudienceChat = useRoomStore((s) => s.allowAudienceChat);
   const typingUsers = useRoomStore((s) => s.typingUsers);
+
+  const isHost = Boolean(selfId && hostMemberId === selfId) || (!hostMemberId && isCreatedHost);
+  const chatLockedForMe = meetingMode === 'auditorium' && !allowAudienceChat && !isHost;
 
   const [draft, setDraft] = useState('');
   const [emojiMenuFor, setEmojiMenuFor] = useState<string | null>(null);
@@ -72,19 +79,35 @@ export function ChatDrawer() {
     <aside className="animate-float-in z-30 flex h-full w-full flex-col border-l border-white/10 bg-[#232735]/94 backdrop-blur-xl sm:w-80 lg:w-[340px]">
       {/* Drawer Header */}
       <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
-        <div>
-          <h2 className="font-display text-sm font-semibold text-white">War Room Chat</h2>
+        <div className="min-w-0">
+          <h2 className="font-display text-sm font-semibold text-white">
+            {meetingMode === 'auditorium' ? 'Auditorium Chat' : 'War Room Chat'}
+          </h2>
           <p className="text-[11px] text-slate-400">
-            Pin any message to save it as a Decision
+            Messages pop above heads like Roblox
           </p>
         </div>
-        <button
-          onClick={() => useRoomStore.getState().setChatOpen(false)}
-          className="rounded-lg p-1.5 text-slate-400 transition hover:bg-white/10 hover:text-white"
-          title="Collapse chat"
-        >
-          <X className="h-4 w-4" />
-        </button>
+        <div className="flex items-center gap-1.5">
+          {meetingMode === 'auditorium' && isHost && (
+            <button
+              onClick={() => useRoomStore.getState().setAllowAudienceChat(!allowAudienceChat)}
+              className={`rounded-full px-2.5 py-1 text-[10px] font-bold transition ${
+                allowAudienceChat
+                  ? 'bg-emerald-400/20 text-emerald-200 hover:bg-emerald-400/30'
+                  : 'bg-amber-400/20 text-amber-200 hover:bg-amber-400/30'
+              }`}
+            >
+              {allowAudienceChat ? 'Unlocked' : 'Locked'}
+            </button>
+          )}
+          <button
+            onClick={() => useRoomStore.getState().setChatOpen(false)}
+            className="rounded-lg p-1.5 text-slate-400 transition hover:bg-white/10 hover:text-white"
+            title="Collapse chat"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
       </div>
 
       {/* Messages List */}
@@ -250,23 +273,29 @@ export function ChatDrawer() {
 
       {/* Composer */}
       <form onSubmit={handleSubmit} className="p-3 pt-2">
-        <div className="flex items-center gap-2 rounded-2xl border border-white/12 bg-[#1c1f2b] p-1.5 pl-3 focus-within:border-sky-400/60">
-          <input
-            type="text"
-            maxLength={2000}
-            value={draft}
-            onChange={(e) => handleChange(e.target.value)}
-            placeholder="Message founding team…"
-            className="w-full bg-transparent text-xs text-white placeholder:text-slate-500 focus:outline-none"
-          />
-          <button
-            type="submit"
-            disabled={!draft.trim()}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-sky-400 text-slate-950 transition hover:bg-sky-300 disabled:opacity-40"
-          >
-            <Send className="h-3.5 w-3.5" />
-          </button>
-        </div>
+        {chatLockedForMe ? (
+          <div className="rounded-2xl border border-amber-400/25 bg-amber-400/[0.08] px-3 py-2.5 text-center text-[11px] font-medium text-amber-200">
+            Chat is paused — only the host can allow messages right now.
+          </div>
+        ) : (
+          <div className="flex items-center gap-2 rounded-2xl border border-white/12 bg-[#1c1f2b] p-1.5 pl-3 focus-within:border-sky-400/60">
+            <input
+              type="text"
+              maxLength={2000}
+              value={draft}
+              onChange={(e) => handleChange(e.target.value)}
+              placeholder="Send a message (shows above your head)…"
+              className="w-full bg-transparent text-xs text-white placeholder:text-slate-500 focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={!draft.trim()}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-sky-400 text-slate-950 transition hover:bg-sky-300 disabled:opacity-40"
+            >
+              <Send className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
       </form>
     </aside>
   );

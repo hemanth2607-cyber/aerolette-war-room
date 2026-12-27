@@ -41,6 +41,7 @@ export function PipelineTab() {
   const [dragOverStage, setDragOverStage] = useState<PipelineStage | null>(null);
   const [addingStage, setAddingStage] = useState<PipelineStage | null>(null);
   const [editingCard, setEditingCard] = useState<PipelineCard | null>(null);
+  const [showMath, setShowMath] = useState(false);
 
   const [formCompany, setFormCompany] = useState('');
   const [formContact, setFormContact] = useState('');
@@ -112,27 +113,35 @@ export function PipelineTab() {
 
   return (
     <div className="space-y-4">
-      {/* Compact Outreach Math Calculator */}
-      <div className="rounded-2xl border border-white/10 bg-[#2a2f3e] p-3.5">
+      {/* Compact Collapsible Goal Math */}
+      <div className="rounded-2xl border border-white/10 bg-[#252a38] p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Calculator className="h-4 w-4 text-sky-300" />
-            <h3 className="font-display text-sm font-semibold text-white">
-              4-Projects/Month Outreach Math
-            </h3>
+            <Calculator className="h-4 w-4 text-teal-300" />
+            <span className="text-xs font-semibold text-white">
+              Goal: {projected.projectedWins.toFixed(1)} / 4 deals per month
+            </span>
           </div>
-          <div
-            className={`rounded-full border px-3 py-1 text-xs font-bold ${
-              onTarget
-                ? 'border-emerald-400/40 bg-emerald-400/20 text-emerald-200'
-                : 'border-amber-400/40 bg-amber-400/15 text-amber-200'
-            }`}
-          >
-            Projected: {projected.projectedWins.toFixed(1)} projects / month{' '}
-            {onTarget ? '✓ On Target' : '• Below 4'}
+          <div className="flex items-center gap-2">
+            <span
+              className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                onTarget
+                  ? 'bg-emerald-400/20 text-emerald-200'
+                  : 'bg-amber-400/15 text-amber-200'
+              }`}
+            >
+              {onTarget ? 'On Track' : 'Below Goal'}
+            </span>
+            <button
+              onClick={() => setShowMath((v) => !v)}
+              className="rounded-lg border border-white/12 bg-white/6 px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:bg-white/12"
+            >
+              {showMath ? 'Hide Math' : 'Adjust Math'}
+            </button>
           </div>
         </div>
 
+        {showMath && (
         <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <label className="rounded-xl bg-[#202432] p-2.5">
             <div className="flex justify-between text-[11px]">
@@ -227,6 +236,7 @@ export function PipelineTab() {
             </p>
           </label>
         </div>
+        )}
       </div>
 
       {/* Inline Add / Edit Card Form */}

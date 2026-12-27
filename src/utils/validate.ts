@@ -7,6 +7,7 @@ import type {
   PipelineStage,
   PlannerStateData,
   RoomMember,
+  ScreenContent,
   SoundEffectId,
   TaskPriority,
   Vec2,
@@ -19,7 +20,35 @@ const isStr = (v: unknown, max = 500): v is string =>
 const isFiniteIn = (v: unknown, min: number, max: number): v is number =>
   typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max;
 const isVec2 = (v: unknown): v is Vec2 =>
-  isObj(v) && isFiniteIn(v.x, -30, 30) && isFiniteIn(v.z, -30, 30);
+  isObj(v) && isFiniteIn(v.x, -45, 45) && isFiniteIn(v.z, -45, 45);
+const NOTE_THEMES = new Set(['slate', 'light', 'sky']);
+
+export function isValidScreenContent(v: unknown): v is ScreenContent {
+  if (!isObj(v)) return false;
+  if (v.kind === 'planner') return true;
+  if (v.kind === 'note') {
+    return (
+      isStr(v.title, 140) &&
+      isStr(v.body, 1800) &&
+      typeof v.theme === 'string' &&
+      NOTE_THEMES.has(v.theme) &&
+      isStr(v.updatedBy, 80) &&
+      Number.isFinite(v.updatedAt)
+    );
+  }
+  if (v.kind === 'upload') {
+    return (
+      isStr(v.id, 64) &&
+      isStr(v.fileName, 140) &&
+      isStr(v.mimeType, 80) &&
+      Number.isFinite(v.size) &&
+      isStr(v.url, 300) &&
+      isStr(v.uploadedBy, 80) &&
+      Number.isFinite(v.uploadedAt)
+    );
+  }
+  return false;
+}
 
 const SFX_IDS = new Set<string>(['clap', 'laugh', 'cricket', 'sadhorn']);
 const AVATAR_STYLES = new Set<AvatarStyle>(['round', 'glasses', 'cap', 'bun', 'headphones']);

@@ -6,16 +6,18 @@ import {
   Eye,
   EyeOff,
   KeyRound,
+  Layers,
   Loader2,
   Lock,
   Plus,
   ShieldCheck,
   Sparkles,
+  Users,
   Video,
   X,
 } from 'lucide-react';
 import { useRoomStore } from '../../store/roomStore';
-import { shouldUseRemoteServer } from '../../store/realtime/manager';
+import type { MeetingMode } from '../../types';
 import { formatMeetingCode, isValidMeetingCode } from '../../utils/meetingCode';
 
 const SHOWCASE_SLIDES = [
@@ -56,6 +58,7 @@ function formatLiveClock(date: Date): string {
 function CreateRoomModal({ onClose }: { onClose: () => void }) {
   const [name, setName] = useState('');
   const [agenda, setAgenda] = useState('');
+  const [mode, setMode] = useState<MeetingMode>('conference');
   const [usePassword, setUsePassword] = useState(false);
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -79,6 +82,7 @@ function CreateRoomModal({ onClose }: { onClose: () => void }) {
       const res = await useRoomStore.getState().createMeeting({
         name: cleanName,
         agenda: agenda.trim(),
+        mode,
         password: usePassword ? password : '',
       });
       if (!res.ok) {
@@ -115,6 +119,48 @@ function CreateRoomModal({ onClose }: { onClose: () => void }) {
         </div>
 
         <form onSubmit={(e) => void handleSubmit(e)} className="mt-5 space-y-4">
+          <div>
+            <span className="text-[11px] font-semibold tracking-wide text-[#35555a] uppercase">
+              Room Type
+            </span>
+            <div className="mt-1.5 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setMode('conference')}
+                className={`flex flex-col items-start rounded-2xl border p-3 text-left transition ${
+                  mode === 'conference'
+                    ? 'border-[#0f9d8f] bg-[#e7f5f2] ring-2 ring-[#0f9d8f]/15'
+                    : 'border-[#dbe8e5] bg-[#f7faf9] hover:border-[#b7d6d0]'
+                }`}
+              >
+                <span className="flex items-center gap-1.5 text-xs font-bold text-[#0e2e33]">
+                  <Users className="h-3.5 w-3.5 text-[#0f9d8f]" />
+                  Conference Room
+                </span>
+                <span className="mt-1 text-[10.5px] leading-snug text-[#5c7478]">
+                  10 seats • Everyone speaks &amp; moves
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode('auditorium')}
+                className={`flex flex-col items-start rounded-2xl border p-3 text-left transition ${
+                  mode === 'auditorium'
+                    ? 'border-[#0f9d8f] bg-[#e7f5f2] ring-2 ring-[#0f9d8f]/15'
+                    : 'border-[#dbe8e5] bg-[#f7faf9] hover:border-[#b7d6d0]'
+                }`}
+              >
+                <span className="flex items-center gap-1.5 text-xs font-bold text-[#0e2e33]">
+                  <Layers className="h-3.5 w-3.5 text-[#0f9d8f]" />
+                  Townhall Auditorium
+                </span>
+                <span className="mt-1 text-[10.5px] leading-snug text-[#5c7478]">
+                  Up to 150 seats • Host speaks on stage
+                </span>
+              </button>
+            </div>
+          </div>
+
           <label className="block">
             <span className="text-[11px] font-semibold tracking-wide text-[#35555a] uppercase">
               Room Name
@@ -432,7 +478,6 @@ export function HomeScreen() {
   };
 
   const activeSlide = SHOWCASE_SLIDES[slideIdx];
-  const remoteConfigured = shouldUseRemoteServer();
 
   return (
     <div className="war-scroll relative flex h-screen w-screen flex-col overflow-y-auto bg-[#f7faf9] text-[#0e2e33]">
@@ -469,7 +514,7 @@ export function HomeScreen() {
           </span>
           <span className="inline-flex items-center gap-1.5 rounded-full border border-[#bfe3db] bg-[#e7f5f2] px-3 py-1 text-[11px] font-semibold text-[#0c7f74]">
             <span className="h-1.5 w-1.5 rounded-full bg-[#0f9d8f]" />
-            {remoteConfigured ? 'Sync Ready' : 'Local Ready'}
+            Live Server Ready
           </span>
         </div>
       </header>
@@ -487,7 +532,7 @@ export function HomeScreen() {
             Structured, private rooms for your team to meet and plan.
           </h1>
           <p className="mt-4 max-w-lg text-base leading-relaxed text-[#5c7478]">
-            Create a named war room, protect it with a password if you need privacy, walk into the 3D room, and edit the startup roadmap together on the live whiteboard.
+            Launch a 10-seat Conference Room or a 150-seat Townhall Auditorium, present files or live notes on the big screen, and chat with speech bubbles above every avatar.
           </p>
 
           {/* Action Row */}

@@ -1,5 +1,7 @@
 import { create } from 'zustand';
 import {
+  AUDITORIUM_SEATS,
+  AUDITORIUM_STAGE,
   AVATAR_COLOR_OPTIONS,
   CHAIR_SLOTS,
   ROOM_ID,
@@ -13,6 +15,7 @@ import {
   isValidChatMessage,
   isValidDecision,
   isValidMember,
+  isValidScreenContent,
   isValidSfx,
   sanitizeCosmetics,
   sanitizeMemberPatch,
@@ -23,9 +26,12 @@ import type {
   AvatarStyle,
   ChatMessage,
   DecisionEntry,
+  MeetingMode,
   MicPermissionState,
   RealtimeEvent,
   RoomMember,
+  ScreenContent,
+  ScreenNoteTheme,
   SoundEffectId,
   SyncMode,
   Vec2,
@@ -47,6 +53,8 @@ interface LocalMeetingRecord {
   hostMemberId: string | null;
   name?: string;
   agenda?: string;
+  mode?: MeetingMode;
+  allowAudienceChat?: boolean;
   password?: string;
 }
 
@@ -180,6 +188,10 @@ interface RoomStoreState {
   roomId: string;
   meetingCode: string | null;
   meetingName: string | null;
+  meetingMode: MeetingMode;
+  allowAudienceChat: boolean;
+  screenContent: ScreenContent;
+  speechBubbles: Record<string, { text: string; until: number }>;
   isPasswordProtected: boolean;
   pendingJoin: { code: string; name: string | null } | null;
   isCreatedHost: boolean;
@@ -204,7 +216,7 @@ interface RoomStoreState {
   // Active drawer / UI state
   isChatOpen: boolean;
   isPlannerOpen: boolean;
-  plannerTab: 'roadmap' | 'pipeline' | 'tasks';
+  plannerTab: 'board' | 'deals' | 'tasks' | 'upload' | 'write';
   isProfileModalOpen: boolean;
   isCosmeticsModalOpen: boolean;
   showNametags: boolean;
@@ -214,6 +226,7 @@ interface RoomStoreState {
   createMeeting: (options?: {
     name?: string;
     agenda?: string;
+    mode?: MeetingMode;
     password?: string;
   }) => Promise<{ ok: boolean; error?: string }>;
   joinExistingMeeting: (
@@ -223,8 +236,20 @@ interface RoomStoreState {
   enterMeetingRoom: (
     code: string,
     isHost: boolean,
-    meta?: { name?: string | null; agenda?: string | null; hasPassword?: boolean; password?: string }
+    meta?: {
+      name?: string | null;
+      agenda?: string | null;
+      mode?: MeetingMode;
+      allowAudienceChat?: boolean;
+      screenContent?: ScreenContent;
+      hasPassword?: boolean;
+      password?: string;
+    }
   ) => void;
+  setAllowAudienceChat: (allow: boolean) => void;
+  setScreenNote: (title: string, body: string, theme: ScreenNoteTheme) => void;
+  setScreenUploadContent: (content: ScreenContent) => void;
+  clearScreenContent: () => Promise<void>;
   setPendingJoin: (pending: { code: string; name: string | null } | null) => void;
   joinAsProfile: (profile: UserProfileChoice) => void;
   requestLeaveConference: () => void;
@@ -235,8 +260,8 @@ interface RoomStoreState {
   announceLeave: () => void;
   updateSelfCosmetics: (patch: Partial<AvatarCosmetics>) => void;
   setChatOpen: (open: boolean) => void;
-  setPlannerOpen: (open: boolean, tab?: 'roadmap' | 'pipeline' | 'tasks') => void;
-  setPlannerTab: (tab: 'roadmap' | 'pipeline' | 'tasks') => void;
+  setPlannerOpen: (open: boolean, tab?: 'board' | 'deals' | 'tasks' | 'upload' | 'write') => void;
+  setPlannerTab: (tab: 'board' | 'deals' | 'tasks' | 'upload' | 'write') => void;
   setProfileModalOpen: (open: boolean) => void;
   setCosmeticsModalOpen: (open: boolean) => void;
   toggleNametags: () => void;
@@ -308,6 +333,10 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
     roomId: ROOM_ID,
     meetingCode: null,
     meetingName: null,
+    meetingMode: 'conference',
+    allowAudienceChat: true,
+    screenContent: { kind: 'planner' },
+    speechBubbles: {},
     isPasswordProtected: false,
     pendingJoin: null,
     isCreatedHost: false,
@@ -319,8 +348,8 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
     messages: loadChatMessages(),
     activeSpeakerId: null,
     typingUsers: {},
-    syncMode: 'local',
-    syncDetail: 'Local + Multi-Tab Sync',
+    syncMode: 'connecting',
+    syncDetail: 'Connecting to live server…',
 
     voiceMode: 'chat-only',
     pushToTalk: false,
@@ -330,7 +359,7 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
 
     isChatOpen: true,
     isPlannerOpen: false,
-    plannerTab: 'roadmap',
+    plannerTab: 'board',
     isProfileModalOpen: true,
     isCosmeticsModalOpen: false,
     showNametags: loadShowNametags(),
@@ -339,12 +368,21 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
     createMeeting: async (options) => {
       const name = (options?.name ?? '').trim().replace(/\s+/g, ' ').slice(0, 40) || 'Aerolette War Room';
       const agenda = (options?.agenda ?? '').trim().replace(/\s+/g, ' ').slice(0, 200);
+      const mode: MeetingMode = options?.mode === 'auditorium' ? 'auditorium' : 'conference';
       const password = (options?.password ?? '').slice(0, 64);
-      const serverRes = await realtimeManager.createMeetingOnServer({ name, agenda, password });
+      const serverRes = await realtimeManager.createMeetingOnServer({
+        name,
+        agenda,
+        mode,
+        password,
+      });
       if (serverRes.ok) {
         get().enterMeetingRoom(serverRes.code, true, {
           name: serverRes.name,
           agenda: serverRes.agenda,
+          mode: serverRes.mode,
+          allowAudienceChat: serverRes.allowAudienceChat,
+          screenContent: { kind: 'planner' },
           hasPassword: serverRes.hasPassword,
           password,
         });
@@ -353,7 +391,6 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
       if (serverRes.error !== 'local') {
         return { ok: false, error: serverRes.error };
       }
-      // Pure local/offline fallback (no backend configured)
       const { generateMeetingCode } = await import('../utils/meetingCode');
       const code = generateMeetingCode();
       const raw = normalizeMeetingCode(code);
@@ -362,6 +399,8 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
         createdAt: Date.now(),
         hostMemberId: null,
         name,
+        mode,
+        allowAudienceChat: mode === 'conference',
         ...(agenda ? { agenda } : {}),
         ...(password ? { password } : {}),
       };
@@ -369,6 +408,9 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
       get().enterMeetingRoom(code, true, {
         name,
         agenda,
+        mode,
+        allowAudienceChat: mode === 'conference',
+        screenContent: { kind: 'planner' },
         hasPassword: Boolean(password),
         password,
       });
@@ -407,6 +449,8 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
         get().enterMeetingRoom(formatted, false, {
           name: local.name ?? 'Aerolette War Room',
           agenda: local.agenda ?? '',
+          mode: local.mode ?? 'conference',
+          allowAudienceChat: local.allowAudienceChat ?? (local.mode !== 'auditorium'),
           hasPassword: Boolean(local.password),
           password: password ?? '',
         });
@@ -431,6 +475,9 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
       get().enterMeetingRoom(formatted, false, {
         name: info.name ?? 'Aerolette War Room',
         agenda: info.agenda ?? '',
+        mode: info.mode,
+        allowAudienceChat: info.allowAudienceChat,
+        screenContent: info.screenContent,
         hasPassword: info.hasPassword,
         password: password ?? '',
       });
@@ -448,10 +495,18 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
       } catch {
         // ignore history errors
       }
+      const nextMode: MeetingMode = meta?.mode === 'auditorium' ? 'auditorium' : 'conference';
       set({
         roomId: nextRoomId,
         meetingCode: formatted,
-        meetingName: meta?.name ?? 'Aerolette War Room',
+        meetingName: meta?.name ?? (nextMode === 'auditorium' ? 'Townhall Auditorium' : 'Aerolette War Room'),
+        meetingMode: nextMode,
+        allowAudienceChat:
+          typeof meta?.allowAudienceChat === 'boolean'
+            ? meta.allowAudienceChat
+            : nextMode === 'conference',
+        screenContent: meta?.screenContent ?? { kind: 'planner' },
+        speechBubbles: {},
         isPasswordProtected: Boolean(meta?.hasPassword),
         pendingJoin: null,
         isCreatedHost: isHost,
@@ -476,6 +531,48 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
       }
     },
 
+    setAllowAudienceChat: (allow) => {
+      const { selfId, hostMemberId, isCreatedHost } = get();
+      const amHost =
+        Boolean(selfId && hostMemberId === selfId) || (!hostMemberId && isCreatedHost);
+      if (!amHost) return;
+      set({ allowAudienceChat: allow });
+      realtimeManager.send({ type: 'chat:permission', allowAudienceChat: allow });
+      get().pushToast(
+        allow ? 'Audience chat unlocked.' : 'Audience chat locked (Host only).',
+        'info'
+      );
+    },
+
+    setScreenNote: (title, body, theme) => {
+      const self = get().members.find((m) => m.id === get().selfId);
+      const content: ScreenContent = {
+        kind: 'note',
+        title: title.trim().slice(0, 140),
+        body: body.slice(0, 1800),
+        theme,
+        updatedBy: self?.name ?? 'Team',
+        updatedAt: Date.now(),
+      };
+      set({ screenContent: content });
+      realtimeManager.send({ type: 'screen:set', content });
+      get().pushToast('Note shown on the big screen!', 'success');
+    },
+
+    setScreenUploadContent: (content) => {
+      set({ screenContent: content });
+    },
+
+    clearScreenContent: async () => {
+      const code = get().meetingCode;
+      set({ screenContent: { kind: 'planner' } });
+      realtimeManager.send({ type: 'screen:set', content: { kind: 'planner' } });
+      if (code) {
+        await realtimeManager.removeScreenUpload(code);
+      }
+      get().pushToast('Removed from screen — back to board.', 'info');
+    },
+
     setPendingJoin: (pending) => set({ pendingJoin: pending }),
 
     joinAsProfile: (profile) => {
@@ -485,35 +582,57 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
         (m) => m.id !== prevSelfId && m.id !== profile.id && !m.isSimulated
       );
 
-      // Strictly pick an EMPTY seat only
-      const preferred = profile.preferredChairId
-        ? CHAIR_SLOTS.find((c) => c.id === profile.preferredChairId)
-        : undefined;
+      const mode = get().meetingMode;
+      const shouldBeLocalHost = get().isCreatedHost && !get().hostMemberId;
+      const seatPool = mode === 'auditorium' ? AUDITORIUM_SEATS : CHAIR_SLOTS;
       const takenChairIds = new Set(existingNonSelf.map((m) => m.chairId).filter(Boolean));
-      const seat =
-        (preferred && !takenChairIds.has(preferred.id) ? preferred : undefined) ??
-        CHAIR_SLOTS.find((c) => !takenChairIds.has(c.id));
 
-      // Enforce 1 unique color per connected person
+      let seat: (typeof seatPool)[number] | undefined;
+      let startPos: Vec2;
+      let startRot: number;
+      let onStage = false;
+
+      if (mode === 'auditorium' && shouldBeLocalHost) {
+        // Author/Host starts on the spacious raised wooden stage facing the 150-seat audience
+        onStage = true;
+        startPos = { ...AUDITORIUM_STAGE.spawnPos };
+        startRot = AUDITORIUM_STAGE.spawnRotation;
+      } else {
+        const preferred =
+          mode === 'conference' && profile.preferredChairId
+            ? seatPool.find((c) => c.id === profile.preferredChairId)
+            : undefined;
+        seat =
+          (preferred && !takenChairIds.has(preferred.id) ? preferred : undefined) ??
+          seatPool.find((c) => !takenChairIds.has(c.id));
+
+        if (mode === 'auditorium' && !seat) {
+          get().pushToast('This auditorium is full (150/150 seats).', 'warning');
+          return;
+        }
+
+        const overflowIdx = Math.max(0, existingNonSelf.filter((m) => !m.chairId).length);
+        const overflowPos = resolveRoomCollisions(
+          { x: -1.2 + (overflowIdx % 5) * 1.15, z: 5.25 },
+          existingNonSelf,
+          profile.id,
+          null
+        );
+        startPos = seat ? { ...seat.position } : overflowPos;
+        startRot = seat ? seat.rotation : Math.PI;
+      }
+
+      // Unique colors in Conference; cycle cleanly across palette in 150-seat Auditorium
       const takenColors = new Set(
         existingNonSelf.map((m) => m.avatarColor.toLowerCase())
       );
       const freeColorOpt =
         !takenColors.has(profile.avatarColor.toLowerCase())
           ? { color: profile.avatarColor, accent: profile.accentColor }
+          : mode === 'auditorium'
+          ? { color: profile.avatarColor, accent: profile.accentColor }
           : AVATAR_COLOR_OPTIONS.find((c) => !takenColors.has(c.color.toLowerCase())) ??
             AVATAR_COLOR_OPTIONS[0];
-
-      // Safe standing spot when all 10 chairs are full (clear of table edge 4.46 + AVATAR_RADIUS 0.56)
-      const overflowIdx = Math.max(0, existingNonSelf.filter((m) => !m.chairId).length);
-      const overflowPos = resolveRoomCollisions(
-        { x: -1.2 + (overflowIdx % 5) * 1.15, z: 5.25 },
-        existingNonSelf,
-        profile.id,
-        null
-      );
-      const startPos = seat ? { ...seat.position } : overflowPos;
-      const startRot = seat ? seat.rotation : Math.PI;
 
       const selfMember: RoomMember = {
         id: profile.id,
@@ -528,7 +647,7 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
         targetPosition: startPos,
         rotation: startRot,
         chairId: seat ? seat.id : null,
-        onStage: false,
+        onStage,
         isMuted: true,
         isDeafened: false,
         isSpeaking: false,
@@ -539,13 +658,12 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
         lastSeen: Date.now(),
       };
 
-      // Only real connected peers appear in the room — no fake pre-seeded bots
       const nextMembers = [selfMember, ...existingNonSelf];
-      const shouldBeLocalHost = get().isCreatedHost && !get().hostMemberId;
       set({
         hasJoined: true,
         selfId: profile.id,
         hostMemberId: shouldBeLocalHost ? profile.id : get().hostMemberId,
+        activeSpeakerId: onStage ? profile.id : get().activeSpeakerId,
         members: nextMembers,
         isProfileModalOpen: false,
       });
@@ -671,6 +789,10 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
         roomId: ROOM_ID,
         meetingCode: null,
         meetingName: null,
+        meetingMode: 'conference',
+        allowAudienceChat: true,
+        screenContent: { kind: 'planner' },
+        speechBubbles: {},
         isPasswordProtected: false,
         pendingJoin: null,
         isCreatedHost: false,
@@ -772,6 +894,10 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
       set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
 
     sitInChair: (chairId) => {
+      if (get().meetingMode === 'auditorium') {
+        get().pushToast('Seats are locked in Townhall Auditorium.', 'info');
+        return;
+      }
       const chair = CHAIR_SLOTS.find((c) => c.id === chairId);
       const { selfId, members, activeSpeakerId } = get();
       if (!chair || !selfId) return;
@@ -823,10 +949,37 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
     },
 
     walkToPoint: (point) => {
-      const { selfId, members, activeSpeakerId } = get();
+      const { selfId, members, activeSpeakerId, meetingMode, hostMemberId, isCreatedHost } = get();
       if (!selfId) return;
       const self = members.find((m) => m.id === selfId);
       if (!self) return;
+
+      if (meetingMode === 'auditorium') {
+        const amHost =
+          Boolean(selfId && hostMemberId === selfId) || (!hostMemberId && isCreatedHost);
+        if (!amHost) return;
+        const clampedStage: Vec2 = {
+          x: Math.max(AUDITORIUM_STAGE.minX, Math.min(AUDITORIUM_STAGE.maxX, point.x)),
+          z: Math.max(AUDITORIUM_STAGE.minZ, Math.min(AUDITORIUM_STAGE.maxZ, point.z)),
+        };
+        const dx = clampedStage.x - self.position.x;
+        const dz = clampedStage.z - self.position.z;
+        const rotation = Math.hypot(dx, dz) > 0.04 ? Math.atan2(dx, dz) : self.rotation;
+        set({
+          members: members.map((m) =>
+            m.id === selfId
+              ? { ...m, targetPosition: clampedStage, rotation, chairId: null, onStage: true, lastSeen: Date.now() }
+              : m
+          ),
+        });
+        realtimeManager.send({
+          type: 'member:patch',
+          id: selfId,
+          patch: { targetPosition: clampedStage, rotation, chairId: null, onStage: true },
+        });
+        return;
+      }
+
       const clamped = resolveRoomCollisions(point, members, selfId, null);
 
       const dx = clamped.x - self.position.x;
@@ -865,9 +1018,35 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
     },
 
     nudgeSelf: (dx, dz) => {
-      const { selfId, members, activeSpeakerId } = get();
+      const { selfId, members, activeSpeakerId, meetingMode, hostMemberId, isCreatedHost } = get();
       const self = members.find((m) => m.id === selfId);
       if (!self) return;
+
+      if (meetingMode === 'auditorium') {
+        const amHost =
+          Boolean(selfId && hostMemberId === selfId) || (!hostMemberId && isCreatedHost);
+        if (!amHost) return;
+        const nextPos: Vec2 = {
+          x: Math.max(AUDITORIUM_STAGE.minX, Math.min(AUDITORIUM_STAGE.maxX, self.position.x + dx)),
+          z: Math.max(AUDITORIUM_STAGE.minZ, Math.min(AUDITORIUM_STAGE.maxZ, self.position.z + dz)),
+        };
+        const rotation = Math.hypot(dx, dz) > 0.001 ? Math.atan2(dx, dz) : self.rotation;
+        set({
+          members: members.map((m) =>
+            m.id === selfId
+              ? { ...m, position: nextPos, targetPosition: nextPos, rotation, chairId: null, onStage: true, lastSeen: Date.now() }
+              : m
+          ),
+        });
+        sendThrottledMove(selfId, {
+          position: nextPos,
+          targetPosition: nextPos,
+          rotation,
+          chairId: null,
+          onStage: true,
+        });
+        return;
+      }
 
       // When leaving a chair via WASD, allow sliding out of that chair's footprint only
       const nextPos = resolveRoomCollisions(
@@ -926,6 +1105,10 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
     },
 
     takeStage: (memberId) => {
+      if (get().meetingMode === 'auditorium') {
+        get().pushToast('Only the author speaks on stage in Townhall Auditorium.', 'info');
+        return;
+      }
       const { selfId, members, activeSpeakerId } = get();
       const targetId = memberId ?? selfId;
       if (!targetId) return;
@@ -973,6 +1156,10 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
     },
 
     returnToSeat: (memberId) => {
+      if (get().meetingMode === 'auditorium') {
+        get().pushToast('Seats are locked in Townhall Auditorium.', 'info');
+        return;
+      }
       const { selfId, members, activeSpeakerId } = get();
       const targetId = memberId ?? selfId;
       if (!targetId) return;
@@ -1073,15 +1260,24 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
       set({ micPermission: perm, micError: error }),
 
     toggleMute: () => {
-      const { selfId, members } = get();
+      const { selfId, members, meetingMode, hostMemberId, isCreatedHost } = get();
       const self = members.find((m) => m.id === selfId);
       if (!self) return;
+      const amHost =
+        Boolean(selfId && hostMemberId === selfId) || (!hostMemberId && isCreatedHost);
+      if (meetingMode === 'auditorium' && !amHost && self.isMuted) {
+        get().pushToast('Only the host can speak in Townhall Auditorium.', 'warning');
+        return;
+      }
       get().setSelfMuted(!self.isMuted);
     },
 
     setSelfMuted: (muted) => {
-      const { selfId } = get();
+      const { selfId, meetingMode, hostMemberId, isCreatedHost } = get();
       if (!selfId) return;
+      const amHost =
+        Boolean(selfId && hostMemberId === selfId) || (!hostMemberId && isCreatedHost);
+      if (meetingMode === 'auditorium' && !amHost && !muted) return;
       set((s) => ({
         members: s.members.map((m) =>
           m.id === selfId
@@ -1165,16 +1361,23 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
     sendChatMessage: (text) => {
       const trimmed = text.trim().slice(0, 2000);
       if (!trimmed) return;
-      const { selfId, members } = get();
+      const { selfId, members, meetingMode, allowAudienceChat, hostMemberId, isCreatedHost } = get();
       const self = members.find((m) => m.id === selfId);
       if (!self) return;
 
+      const amHost =
+        Boolean(selfId && hostMemberId === selfId) || (!hostMemberId && isCreatedHost);
+      if (meetingMode === 'auditorium' && !allowAudienceChat && !amHost) {
+        get().pushToast('Chat is currently disabled by the host.', 'warning');
+        return;
+      }
+
       // Support quick slash commands for delightful meeting UX
-      if (trimmed === '/stage') {
+      if (trimmed === '/stage' && meetingMode === 'conference') {
         get().takeStage();
         return;
       }
-      if (trimmed === '/seat') {
+      if (trimmed === '/seat' && meetingMode === 'conference') {
         get().returnToSeat();
         return;
       }
@@ -1200,7 +1403,13 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
       };
       const next = [...get().messages, message].slice(-120);
       persistChatMessages(next);
-      set({ messages: next });
+      set((s) => ({
+        messages: next,
+        speechBubbles: {
+          ...s.speechBubbles,
+          [self.id]: { text: trimmed.slice(0, 120), until: Date.now() + 5500 },
+        },
+      }));
       realtimeManager.send({ type: 'chat:add', message });
       get().broadcastTyping(false);
     },
@@ -1342,7 +1551,29 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
           }
           get().pushToast(err.message || 'Room error occurred.', 'warning');
         },
-        activeMeetingPassword
+        activeMeetingPassword,
+        (meta) => {
+          set((s) => {
+            const nextMode: MeetingMode =
+              meta.mode === 'auditorium'
+                ? 'auditorium'
+                : meta.mode === 'conference'
+                ? 'conference'
+                : s.meetingMode;
+            return {
+              meetingMode: nextMode,
+              allowAudienceChat:
+                typeof meta.allowAudienceChat === 'boolean'
+                  ? meta.allowAudienceChat
+                  : s.allowAudienceChat,
+              hostMemberId:
+                typeof meta.hostMemberId === 'string' && meta.hostMemberId.length > 0
+                  ? meta.hostMemberId
+                  : s.hostMemberId,
+              isCreatedHost: meta.isHostClient ? true : s.isCreatedHost,
+            };
+          });
+        }
       );
     },
 
@@ -1454,8 +1685,30 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
             if (s.messages.some((m) => m.id === event.message.id)) return s;
             const next = [...s.messages, event.message].slice(-120);
             persistChatMessages(next);
-            return { messages: next };
+            const nextBubbles =
+              event.message.kind === 'chat'
+                ? {
+                    ...s.speechBubbles,
+                    [event.message.senderId]: {
+                      text: event.message.text.slice(0, 120),
+                      until: Date.now() + 5500,
+                    },
+                  }
+                : s.speechBubbles;
+            return { messages: next, speechBubbles: nextBubbles };
           });
+          break;
+        }
+        case 'chat:permission': {
+          if (typeof event.allowAudienceChat === 'boolean') {
+            set({ allowAudienceChat: event.allowAudienceChat });
+          }
+          break;
+        }
+        case 'screen:set': {
+          if (isValidScreenContent(event.content)) {
+            set({ screenContent: event.content });
+          }
           break;
         }
         case 'chat:react': {
@@ -1548,6 +1801,9 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
             messages: get().messages,
             planner: usePlannerStore.getState().planner,
             activeSpeakerId: get().activeSpeakerId,
+            meetingMode: get().meetingMode,
+            allowAudienceChat: get().allowAudienceChat,
+            screenContent: get().screenContent,
           });
           break;
         }
@@ -1579,6 +1835,8 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
             mergedMsgs.sort((a, b) => a.timestamp - b.timestamp);
             persistChatMessages(mergedMsgs);
             // Re-resolve our own seat/color if a remote peer already holds it in the snapshot
+            const effectiveMode = event.meetingMode ?? s.meetingMode;
+            const seatPool = effectiveMode === 'auditorium' ? AUDITORIUM_SEATS : CHAIR_SLOTS;
             const self = merged.get(selfId);
             if (self) {
               const otherMembers = Array.from(merged.values()).filter((m) => m.id !== selfId);
@@ -1586,7 +1844,7 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
               const takenColors = new Set(otherMembers.map((m) => m.avatarColor.toLowerCase()));
               let updatedSelf = self;
               if (self.chairId && takenSeats.has(self.chairId)) {
-                const freeSeat = CHAIR_SLOTS.find((c) => !takenSeats.has(c.id));
+                const freeSeat = seatPool.find((c) => !takenSeats.has(c.id));
                 const nextPos = freeSeat ? { ...freeSeat.position } : { x: 0.4, z: 5.25 };
                 updatedSelf = {
                   ...updatedSelf,
@@ -1596,7 +1854,7 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
                   rotation: freeSeat ? freeSeat.rotation : Math.PI,
                 };
               }
-              if (takenColors.has(self.avatarColor.toLowerCase())) {
+              if (effectiveMode === 'conference' && takenColors.has(self.avatarColor.toLowerCase())) {
                 const freeColor = AVATAR_COLOR_OPTIONS.find(
                   (c) => !takenColors.has(c.color.toLowerCase())
                 );
@@ -1613,6 +1871,14 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
             return {
               members: Array.from(merged.values()),
               messages: mergedMsgs.slice(-120),
+              meetingMode: effectiveMode,
+              allowAudienceChat:
+                typeof event.allowAudienceChat === 'boolean'
+                  ? event.allowAudienceChat
+                  : s.allowAudienceChat,
+              screenContent: isValidScreenContent(event.screenContent)
+                ? event.screenContent
+                : s.screenContent,
               activeSpeakerId:
                 typeof event.activeSpeakerId === 'string' || event.activeSpeakerId === null
                   ? event.activeSpeakerId

@@ -37,7 +37,7 @@ const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
 app.use(cors({ origin: corsOrigin }));
-app.use(express.json({ limit: '16kb' }));
+app.use(express.json({ limit: '12mb' }));
 app.use((_req, res, next) => {
   res.set({
     'X-Content-Type-Options': 'nosniff',
@@ -99,7 +99,23 @@ function cleanPassword(password) {
   return typeof password === 'string' ? password.slice(0, 64) : '';
 }
 
-function ensureUniqueMeeting(clientKey, name, password, agenda) {
+const ALLOWED_UPLOAD_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+  'application/pdf',
+  'text/plain',
+  'text/markdown',
+]);
+const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
+const NOTE_THEMES = new Set(['slate', 'light', 'sky']);
+
+function cleanMode(mode) {
+  return mode === 'auditorium' ? 'auditorium' : 'conference';
+}
+
+function ensureUniqueMeeting(clientKey, name, password, agenda, mode) {
   let code = generateFormattedCode();
   let roomId = `awr-${normalizeCode(code)}`;
   while (activeMeetings.has(roomId)) {
@@ -107,11 +123,16 @@ function ensureUniqueMeeting(clientKey, name, password, agenda) {
     roomId = `awr-${normalizeCode(code)}`;
   }
   const rawPassword = cleanPassword(password);
+  const meetingMode = cleanMode(mode);
   const meeting = {
     roomId,
     code,
-    name: cleanRoomName(name) || 'Aerolette War Room',
+    name: cleanRoomName(name) || (meetingMode === 'auditorium' ? 'Townhall Auditorium' : 'Aerolette War Room'),
     agenda: cleanAgenda(agenda),
+    mode: meetingMode,
+    allowAudienceChat: meetingMode === 'conference',
+    screenContent: { kind: 'planner' },
+    uploads: new Map(),
     passwordRecord: rawPassword ? hashPassword(rawPassword) : null,
     hostClientKey: String(clientKey || '').slice(0, 64),
     hostMemberId: null,
@@ -136,7 +157,8 @@ app.post('/api/meetings', (req, res) => {
     clientKey,
     req.body?.name,
     req.body?.password,
-    req.body?.agenda
+    req.body?.agenda,
+    req.body?.mode
   );
   res.status(201).json({
     ok: true,
@@ -144,6 +166,8 @@ app.post('/api/meetings', (req, res) => {
     roomId: meeting.roomId,
     name: meeting.name,
     agenda: meeting.agenda,
+    mode: meeting.mode,
+    allowAudienceChat: meeting.allowAudienceChat,
     hasPassword: Boolean(meeting.passwordRecord),
     createdAt: meeting.createdAt,
   });
@@ -165,10 +189,96 @@ app.get('/api/meetings/:code', (req, res) => {
     roomId: meeting.roomId,
     name: meeting.name,
     agenda: meeting.agenda,
+    mode: meeting.mode,
+    allowAudienceChat: meeting.allowAudienceChat,
+    screenContent: meeting.screenContent,
     hasPassword: Boolean(meeting.passwordRecord),
     hostMemberId: meeting.hostMemberId,
     memberCount,
   });
+});
+
+// Upload a presentation file (image / PDF / text) to show on the 3D screen for this meeting
+app.post('/api/meetings/:code/screen-upload', (req, res) => {
+  const clean = normalizeCode(req.params.code);
+  const roomId = `awr-${clean}`;
+  const meeting = clean.length === 12 ? activeMeetings.get(roomId) : undefined;
+  if (!meeting) {
+    res.status(404).json({ ok: false, error: 'Meeting does not exist.' });
+    return;
+  }
+  const mimeType = typeof req.body?.mimeType === 'string' ? req.body.mimeType.toLowerCase() : '';
+  const fileNameRaw = typeof req.body?.fileName === 'string' ? req.body.fileName.trim() : 'file';
+  const fileName = fileNameRaw.replace(/[^a-zA-Z0-9._\- ()]/g, '_').slice(0, 120) || 'file';
+  const base64 = typeof req.body?.dataBase64 === 'string' ? req.body.dataBase64 : '';
+  const uploadedBy = typeof req.body?.uploadedBy === 'string' ? req.body.uploadedBy.slice(0, 80) : 'Host';
+
+  if (!ALLOWED_UPLOAD_MIMES.has(mimeType) || !base64) {
+    res.status(400).json({ ok: false, error: 'Supported files: PNG, JPG, WEBP, GIF, PDF, TXT, MD.' });
+    return;
+  }
+  const buffer = Buffer.from(base64, 'base64');
+  if (buffer.length === 0 || buffer.length > MAX_UPLOAD_BYTES) {
+    res.status(400).json({ ok: false, error: 'File must be between 1 byte and 8 MB.' });
+    return;
+  }
+
+  // Keep only the latest 5 uploads per meeting in memory to stay light on Render
+  const id = crypto.randomBytes(8).toString('hex');
+  meeting.uploads.set(id, { buffer, mimeType, fileName, size: buffer.length, createdAt: Date.now() });
+  while (meeting.uploads.size > 5) {
+    const oldestKey = meeting.uploads.keys().next().value;
+    if (oldestKey) meeting.uploads.delete(oldestKey);
+    else break;
+  }
+
+  const content = {
+    kind: 'upload',
+    id,
+    fileName,
+    mimeType,
+    size: buffer.length,
+    url: `/api/meetings/${clean}/screen-upload/${id}`,
+    uploadedBy,
+    uploadedAt: Date.now(),
+  };
+  meeting.screenContent = content;
+  io.to(roomId).emit('room:event', { type: 'screen:set', content });
+  res.status(201).json({ ok: true, content });
+});
+
+app.get('/api/meetings/:code/screen-upload/:id', (req, res) => {
+  const clean = normalizeCode(req.params.code);
+  const roomId = `awr-${clean}`;
+  const meeting = clean.length === 12 ? activeMeetings.get(roomId) : undefined;
+  const item = meeting?.uploads.get(String(req.params.id || ''));
+  if (!item) {
+    res.status(404).end();
+    return;
+  }
+  res.set({
+    'Content-Type': item.mimeType,
+    'Content-Length': String(item.buffer.length),
+    'Content-Disposition': `inline; filename="${item.fileName}"`,
+    'X-Content-Type-Options': 'nosniff',
+    'Cross-Origin-Resource-Policy': 'cross-origin',
+    'Cache-Control': 'private, max-age=300',
+  });
+  res.send(item.buffer);
+});
+
+app.delete('/api/meetings/:code/screen-upload', (req, res) => {
+  const clean = normalizeCode(req.params.code);
+  const roomId = `awr-${clean}`;
+  const meeting = clean.length === 12 ? activeMeetings.get(roomId) : undefined;
+  if (!meeting) {
+    res.status(404).json({ ok: false, error: 'Meeting does not exist.' });
+    return;
+  }
+  meeting.uploads.clear();
+  meeting.screenContent = { kind: 'planner' };
+  io.to(roomId).emit('room:event', { type: 'screen:set', content: { kind: 'planner' } });
+  res.json({ ok: true });
 });
 
 app.post('/api/meetings/:code/verify', (req, res) => {
@@ -209,18 +319,19 @@ const io = new Server(server, {
 
 const TYPES = new Set([
   'member:upsert', 'member:patch', 'member:remove', 'stage:set', 'chat:add', 'chat:react',
-  'chat:pin', 'typing', 'planner:replace', 'state:request', 'state:snapshot', 'sfx:play', 'rtc:signal',
+  'chat:pin', 'chat:permission', 'screen:set', 'typing', 'planner:replace', 'state:request',
+  'state:snapshot', 'sfx:play', 'rtc:signal',
 ]);
 const SHARED_FIELDS = new Set(['handRaisedAt']);
 const VALID_SFX = new Set(['clap', 'laugh', 'cricket', 'sadhorn']);
-const MAX_CONNS_PER_IP = 20;
+const MAX_CONNS_PER_IP = 180;
 const SFX_COOLDOWN_MS = 1000;
 const ipConns = new Map();
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isNonEmptyStr = (v, max = 80) => typeof v === 'string' && v.length > 0 && v.length <= max;
 const isFiniteIn = (v, min, max) => typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max;
-const isVec2 = (v) => isObj(v) && isFiniteIn(v.x, -30, 30) && isFiniteIn(v.z, -30, 30);
+const isVec2 = (v) => isObj(v) && isFiniteIn(v.x, -45, 45) && isFiniteIn(v.z, -45, 45);
 
 const isBasicPlanner = (p) =>
   isObj(p) &&
@@ -262,6 +373,8 @@ function getClientIp(socket) {
 }
 
 function disbandRoom(roomId, reason) {
+  const meeting = activeMeetings.get(roomId);
+  meeting?.uploads?.clear?.();
   const socketsInRoom = [...(rooms.get(roomId) ?? [])]
     .map((id) => io.sockets.sockets.get(id))
     .filter(Boolean);
@@ -319,7 +432,7 @@ io.on('connection', (socket) => {
 
     if (set && set.size === 0) {
       rooms.delete(roomId);
-      // Clean up empty meeting once its creator/last member leaves
+      activeMeetings.get(roomId)?.uploads?.clear?.();
       activeMeetings.delete(roomId);
     }
     socket.data = {};
@@ -354,11 +467,20 @@ io.on('connection', (socket) => {
     ack?.({
       ok: true,
       code: meeting.code,
+      mode: meeting.mode,
+      allowAudienceChat: meeting.allowAudienceChat,
       hostMemberId: meeting.hostMemberId,
       isHostClient: meeting.hostClientKey === socket.data.key,
     });
     if (meeting.hostMemberId) {
       socket.emit('room:event', { type: 'host:changed', hostMemberId: meeting.hostMemberId });
+    }
+    socket.emit('room:event', {
+      type: 'chat:permission',
+      allowAudienceChat: meeting.allowAudienceChat,
+    });
+    if (meeting.screenContent) {
+      socket.emit('room:event', { type: 'screen:set', content: meeting.screenContent });
     }
   });
 
@@ -453,10 +575,70 @@ io.on('connection', (socket) => {
     } else if (event.type === 'member:patch') {
       if (!isObj(event.patch) || !isNonEmptyStr(event.id, 80)) return;
       if (event.id !== memberId && !Object.keys(event.patch).every((k) => SHARED_FIELDS.has(k))) return;
+      // In Auditorium mode, only the author/host can move, take stage, or unmute
+      if (meeting.mode === 'auditorium' && meeting.hostMemberId !== memberId) {
+        if (
+          'position' in event.patch ||
+          'targetPosition' in event.patch ||
+          'chairId' in event.patch ||
+          'onStage' in event.patch ||
+          event.patch.isMuted === false ||
+          event.patch.isSpeaking === true
+        ) {
+          return;
+        }
+      }
+    } else if (event.type === 'stage:set') {
+      if (meeting.mode === 'auditorium' && meeting.hostMemberId !== memberId) return;
+    } else if (event.type === 'chat:permission') {
+      if (meeting.hostMemberId !== memberId || typeof event.allowAudienceChat !== 'boolean') return;
+      meeting.allowAudienceChat = event.allowAudienceChat;
+    } else if (event.type === 'screen:set') {
+      const c = event.content;
+      if (!isObj(c)) return;
+      if (c.kind === 'planner') {
+        meeting.uploads.clear();
+        meeting.screenContent = { kind: 'planner' };
+      } else if (c.kind === 'note') {
+        if (
+          typeof c.title !== 'string' ||
+          c.title.length > 140 ||
+          typeof c.body !== 'string' ||
+          c.body.length > 1800 ||
+          !NOTE_THEMES.has(c.theme)
+        ) {
+          return;
+        }
+        meeting.screenContent = {
+          kind: 'note',
+          title: c.title,
+          body: c.body,
+          theme: c.theme,
+          updatedBy: typeof c.updatedBy === 'string' ? c.updatedBy.slice(0, 80) : 'Team',
+          updatedAt: now,
+        };
+        event.content = meeting.screenContent;
+      } else if (c.kind === 'upload') {
+        // Upload records are created through /api/meetings/:code/screen-upload only
+        return;
+      } else {
+        return;
+      }
     } else if (event.type === 'chat:add') {
       const m = event.message;
       if (!isObj(m) || typeof m.text !== 'string' || m.text.length > 2000) return;
       if (m.senderId !== memberId) return;
+      if (
+        meeting.mode === 'auditorium' &&
+        !meeting.allowAudienceChat &&
+        meeting.hostMemberId !== memberId
+      ) {
+        socket.emit('room:error', {
+          code: 'chat_locked',
+          message: 'Audience chat is currently disabled by the host.',
+        });
+        return;
+      }
     } else if (event.type === 'chat:react') {
       if (event.userId !== memberId || !isNonEmptyStr(event.messageId, 80) || !isNonEmptyStr(event.emoji, 16)) return;
     } else if (event.type === 'chat:pin') {

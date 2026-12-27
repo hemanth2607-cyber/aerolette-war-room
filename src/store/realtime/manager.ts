@@ -1,65 +1,72 @@
-import type { RealtimeEvent, SyncMode } from '../../types';
+import type { MeetingMode, RealtimeEvent, ScreenContent, SyncMode } from '../../types';
 import { LocalBroadcastAdapter } from './localAdapter';
-import { CLIENT_KEY, SocketIoAdapter, type RoomErrorPayload } from './socketAdapter';
+import { CLIENT_KEY, SocketIoAdapter, type RoomErrorPayload, type RoomJoinMeta } from './socketAdapter';
 
 const CONFIGURED_SIGNALING_URL = import.meta.env.VITE_SIGNALING_URL;
+const FALLBACK_RENDER_URL = 'https://aerolette-war-room-server.onrender.com';
+
 const DEFAULT_SERVER_URL =
   CONFIGURED_SIGNALING_URL ||
-  (window.location.port === '5173'
-    ? `${window.location.protocol}//${window.location.hostname}:3001`
-    : window.location.origin);
+  (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
+    ? window.location.port === '3001'
+      ? window.location.origin
+      : `${window.location.protocol}//${window.location.hostname}:3001`
+    : FALLBACK_RENDER_URL);
+
+export function getBackendOrigin(): string {
+  return DEFAULT_SERVER_URL.replace(/\/$/, '');
+}
+
+export function resolveMediaUrl(relativeOrAbsolute: string): string {
+  if (/^https?:\/\//i.test(relativeOrAbsolute) || relativeOrAbsolute.startsWith('data:')) {
+    return relativeOrAbsolute;
+  }
+  const path = relativeOrAbsolute.startsWith('/') ? relativeOrAbsolute : `/${relativeOrAbsolute}`;
+  return `${getBackendOrigin()}${path}`;
+}
 
 export function shouldUseRemoteServer(): boolean {
-  return Boolean(CONFIGURED_SIGNALING_URL) || window.location.port === '3001';
+  return true;
 }
 
 /**
- * Coordinates Socket.io server sync when explicitly configured (or running on port 3001)
- * and falls back cleanly to zero-config BroadcastChannel multi-tab sync.
+ * Always-live Socket.io realtime manager backed by Render/local Node server.
  */
 class RealtimeManager {
   private local = new LocalBroadcastAdapter();
   private socket: SocketIoAdapter | null = null;
-  private activeMode: SyncMode = 'local';
+  private activeMode: SyncMode = 'connecting';
   private roomId = '';
+  private password = '';
   private listener: ((event: RealtimeEvent) => void) | null = null;
   private statusListener: ((mode: SyncMode, detail: string) => void) | null = null;
   private errorListener: ((err: RoomErrorPayload) => void) | null = null;
-  private password = '';
+  private joinMetaListener: ((meta: RoomJoinMeta) => void) | null = null;
 
   start(
     roomId: string,
     onEvent: (event: RealtimeEvent) => void,
     onStatus: (mode: SyncMode, detail: string) => void,
-    tryServer = false,
+    _tryServer = true,
     onError?: (err: RoomErrorPayload) => void,
-    password = ''
+    password = '',
+    onJoinMeta?: (meta: RoomJoinMeta) => void
   ): void {
     this.roomId = roomId;
+    this.password = password;
     this.listener = onEvent;
     this.statusListener = onStatus;
     this.errorListener = onError ?? null;
-    this.password = password;
+    this.joinMetaListener = onJoinMeta ?? null;
 
-    // Only receive BroadcastChannel events when NOT connected to Socket.io (prevents split-brain)
-    this.local.connect(
-      roomId,
-      (event) => {
-        if (this.activeMode !== 'socket') {
-          this.listener?.(event);
-        }
-      },
-      (mode, detail) => {
-        if (this.activeMode !== 'socket') {
-          onStatus(mode, detail || 'Local + Multi-Tab Sync');
-        }
+    // Silent same-machine fallback only if the live server is temporarily unreachable
+    this.local.connect(roomId, (event) => {
+      if (this.activeMode !== 'socket') {
+        this.listener?.(event);
       }
-    );
+    });
 
-    const isDirectUnifiedPort = window.location.port === '3001';
-    if (tryServer || Boolean(CONFIGURED_SIGNALING_URL) || isDirectUnifiedPort) {
-      this.attemptSocketConnect();
-    }
+    this.attemptSocketConnect();
   }
 
   attemptSocketConnect(): void {
@@ -79,23 +86,21 @@ class RealtimeManager {
         this.statusListener?.(mode, detail || '');
       },
       () => {
-        this.activeMode = 'local';
-        this.statusListener?.('local', 'Local + Multi-Tab Sync (server unreachable, retrying)');
+        this.activeMode = 'connecting';
+        this.statusListener?.('connecting', 'Reconnecting to server…');
       },
       (err) => {
         this.errorListener?.(err);
       },
-      this.password
+      this.password,
+      (meta) => {
+        this.joinMetaListener?.(meta);
+      }
     );
   }
 
   useLocalOnly(): void {
-    if (this.socket) {
-      this.socket.disconnect();
-      this.socket = null;
-    }
-    this.activeMode = 'local';
-    this.statusListener?.('local', 'Local + Multi-Tab Sync');
+    this.attemptSocketConnect();
   }
 
   send(event: RealtimeEvent): void {
@@ -122,15 +127,21 @@ class RealtimeManager {
     name?: string;
     agenda?: string;
     password?: string;
+    mode?: MeetingMode;
   }): Promise<
-    | { ok: true; code: string; name: string; agenda: string; hasPassword: boolean }
+    | {
+        ok: true;
+        code: string;
+        name: string;
+        agenda: string;
+        mode: MeetingMode;
+        allowAudienceChat: boolean;
+        hasPassword: boolean;
+      }
     | { ok: false; error: string }
   > {
-    if (!shouldUseRemoteServer()) {
-      return { ok: false, error: 'local' };
-    }
     try {
-      const res = await fetch(`${DEFAULT_SERVER_URL}/api/meetings`, {
+      const res = await fetch(`${getBackendOrigin()}/api/meetings`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -138,26 +149,31 @@ class RealtimeManager {
           name: options?.name ?? '',
           agenda: options?.agenda ?? '',
           password: options?.password ?? '',
+          mode: options?.mode ?? 'conference',
         }),
       });
       if (!res.ok) return { ok: false, error: 'Could not create meeting on server.' };
       const data = (await res.json()) as {
-        ok?: boolean;
         code?: string;
         name?: string;
         agenda?: string;
+        mode?: MeetingMode;
+        allowAudienceChat?: boolean;
         hasPassword?: boolean;
       };
       if (!data.code) return { ok: false, error: 'Invalid response from server.' };
+      const mode: MeetingMode = data.mode === 'auditorium' ? 'auditorium' : 'conference';
       return {
         ok: true,
         code: data.code,
         name: typeof data.name === 'string' ? data.name : 'Aerolette War Room',
         agenda: typeof data.agenda === 'string' ? data.agenda : '',
+        mode,
+        allowAudienceChat: typeof data.allowAudienceChat === 'boolean' ? data.allowAudienceChat : mode === 'conference',
         hasPassword: Boolean(data.hasPassword),
       };
     } catch {
-      return { ok: false, error: 'Could not reach server. Please retry in a moment.' };
+      return { ok: false, error: 'Server is waking up — please retry in a few seconds.' };
     }
   }
 
@@ -165,33 +181,67 @@ class RealtimeManager {
     status: 'exists' | 'missing' | 'offline';
     name: string | null;
     agenda: string | null;
+    mode: MeetingMode;
+    allowAudienceChat: boolean;
+    screenContent: ScreenContent;
     hasPassword: boolean;
   }> {
-    if (!shouldUseRemoteServer()) {
-      return { status: 'offline', name: null, agenda: null, hasPassword: false };
-    }
     try {
       const clean = code.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
-      const res = await fetch(`${DEFAULT_SERVER_URL}/api/meetings/${encodeURIComponent(clean)}`);
+      const res = await fetch(`${getBackendOrigin()}/api/meetings/${encodeURIComponent(clean)}`);
       if (res.status === 404) {
-        return { status: 'missing', name: null, agenda: null, hasPassword: false };
+        return {
+          status: 'missing',
+          name: null,
+          agenda: null,
+          mode: 'conference',
+          allowAudienceChat: true,
+          screenContent: { kind: 'planner' },
+          hasPassword: false,
+        };
       }
       if (res.ok) {
         const data = (await res.json()) as {
           name?: string;
           agenda?: string;
+          mode?: MeetingMode;
+          allowAudienceChat?: boolean;
+          screenContent?: ScreenContent;
           hasPassword?: boolean;
         };
+        const mode: MeetingMode = data.mode === 'auditorium' ? 'auditorium' : 'conference';
         return {
           status: 'exists',
           name: typeof data.name === 'string' ? data.name : null,
           agenda: typeof data.agenda === 'string' ? data.agenda : null,
+          mode,
+          allowAudienceChat:
+            typeof data.allowAudienceChat === 'boolean'
+              ? data.allowAudienceChat
+              : mode === 'conference',
+          screenContent: data.screenContent ?? { kind: 'planner' },
           hasPassword: Boolean(data.hasPassword),
         };
       }
-      return { status: 'offline', name: null, agenda: null, hasPassword: false };
+      return {
+        status: 'offline',
+        name: null,
+        agenda: null,
+        mode: 'conference',
+        allowAudienceChat: true,
+        screenContent: { kind: 'planner' },
+        hasPassword: false,
+      };
     } catch {
-      return { status: 'offline', name: null, agenda: null, hasPassword: false };
+      return {
+        status: 'offline',
+        name: null,
+        agenda: null,
+        mode: 'conference',
+        allowAudienceChat: true,
+        screenContent: { kind: 'planner' },
+        hasPassword: false,
+      };
     }
   }
 
@@ -199,33 +249,85 @@ class RealtimeManager {
     code: string,
     password: string
   ): Promise<'ok' | 'wrong' | 'missing' | 'offline'> {
-    if (!shouldUseRemoteServer()) return 'offline';
     try {
       const clean = code.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
-      const res = await fetch(`${DEFAULT_SERVER_URL}/api/meetings/${encodeURIComponent(clean)}/verify`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password }),
-      });
-      if (res.status === 404) return 'missing';
-      if (res.status === 401) return 'wrong';
+      const res = await fetch(
+        `${getBackendOrigin()}/api/meetings/${encodeURIComponent(clean)}/verify`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password }),
+        }
+      );
       if (res.ok) return 'ok';
+      if (res.status === 401) return 'wrong';
+      if (res.status === 404) return 'missing';
       return 'offline';
     } catch {
       return 'offline';
     }
   }
 
-  async checkMeetingExists(code: string): Promise<'exists' | 'missing' | 'offline'> {
-    if (!shouldUseRemoteServer()) return 'offline';
+  async uploadScreenFile(
+    code: string,
+    file: File,
+    uploadedBy: string
+  ): Promise<{ ok: true; content: ScreenContent } | { ok: false; error: string }> {
+    const clean = code.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
     try {
-      const clean = code.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
-      const res = await fetch(`${DEFAULT_SERVER_URL}/api/meetings/${encodeURIComponent(clean)}`);
-      if (res.status === 404) return 'missing';
-      if (res.ok) return 'exists';
-      return 'offline';
+      const dataBase64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const result = String(reader.result ?? '');
+          const commaIdx = result.indexOf(',');
+          resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+        };
+        reader.onerror = () => reject(new Error('Could not read file'));
+        reader.readAsDataURL(file);
+      });
+      const mimeType =
+        file.type ||
+        (file.name.toLowerCase().endsWith('.md')
+          ? 'text/markdown'
+          : file.name.toLowerCase().endsWith('.txt')
+          ? 'text/plain'
+          : file.name.toLowerCase().endsWith('.pdf')
+          ? 'application/pdf'
+          : 'image/png');
+
+      const res = await fetch(
+        `${getBackendOrigin()}/api/meetings/${encodeURIComponent(clean)}/screen-upload`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fileName: file.name,
+            mimeType,
+            dataBase64,
+            uploadedBy,
+          }),
+        }
+      );
+      const body = (await res.json()) as { ok?: boolean; content?: ScreenContent; error?: string };
+      if (!res.ok || !body.content) {
+        return { ok: false, error: body.error || 'Upload failed.' };
+      }
+      return { ok: true, content: body.content };
     } catch {
-      return 'offline';
+      return { ok: false, error: 'Upload failed — please check file size (max 8 MB).' };
+    }
+  }
+
+  async removeScreenUpload(code: string): Promise<boolean> {
+    const clean = code.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+    try {
+      const res = await fetch(
+        `${getBackendOrigin()}/api/meetings/${encodeURIComponent(clean)}/screen-upload`,
+        { method: 'DELETE' }
+      );
+      return res.ok;
+    } catch {
+      return false;
     }
   }
 
@@ -249,10 +351,12 @@ class RealtimeManager {
     this.socket?.disconnect();
     this.socket = null;
     this.local.disconnect();
-    this.activeMode = 'local';
+    this.activeMode = 'connecting';
     this.listener = null;
     this.statusListener = null;
     this.errorListener = null;
+    this.joinMetaListener = null;
+    this.password = '';
   }
 }
 

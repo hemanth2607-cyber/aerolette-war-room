@@ -86,8 +86,17 @@ class VoiceEngine {
     if (this.enabling) return false;
     if (this.active && this.localStream) return true;
 
-    this.enabling = true;
     const room = useRoomStore.getState();
+    const isAudHost =
+      room.meetingMode !== 'auditorium' ||
+      room.hostMemberId === room.selfId ||
+      (!room.hostMemberId && room.isCreatedHost);
+    if (!isAudHost) {
+      room.pushToast('Only the host can speak in Townhall Auditorium.', 'warning');
+      return false;
+    }
+
+    this.enabling = true;
     room.setVoiceMode('voice');
 
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -337,7 +346,11 @@ class VoiceEngine {
   }
 
   private connectPeers(): void {
-    const { members, selfId } = useRoomStore.getState();
+    const { members, selfId, meetingMode, hostMemberId } = useRoomStore.getState();
+    // In Townhall Auditorium, only the host broadcasts audio to audience (prevents 150x150 mesh overload)
+    if (meetingMode === 'auditorium' && hostMemberId && hostMemberId !== selfId) {
+      return;
+    }
     for (const m of members) {
       if (m.id === selfId || m.isSimulated || !m.isOnline || !this.localStream) continue;
       const pc = this.ensurePeer(m.id, true);

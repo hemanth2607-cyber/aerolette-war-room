@@ -42,12 +42,19 @@ export function ProfileModal() {
   const hasJoined = useRoomStore((s) => s.hasJoined);
   const meetingCode = useRoomStore((s) => s.meetingCode);
   const meetingName = useRoomStore((s) => s.meetingName);
+  const meetingMode = useRoomStore((s) => s.meetingMode);
+  const isCreatedHost = useRoomStore((s) => s.isCreatedHost);
+  const hostMemberId = useRoomStore((s) => s.hostMemberId);
   const isPasswordProtected = useRoomStore((s) => s.isPasswordProtected);
   const members = useRoomStore((s) => s.members);
   const saved = loadSavedProfile();
+  const isAuditorium = meetingMode === 'auditorium';
+  const willStartAsHost = isCreatedHost && !hostMemberId;
 
   const takenIds = new Set(members.map((m) => m.id));
-  const takenColors = new Set(members.map((m) => m.avatarColor.toLowerCase()));
+  const takenColors = new Set(
+    isAuditorium ? [] : members.map((m) => m.avatarColor.toLowerCase())
+  );
 
   const firstFreeTeam =
     FOUNDING_TEAM.find(
@@ -147,7 +154,11 @@ export function ProfileModal() {
                 {meetingName || 'Aerolette War Room'}
               </h2>
               <p className="text-xs text-slate-400">
-                1 color per person • Name &amp; color lock once you join
+                {isAuditorium
+                  ? willStartAsHost
+                    ? 'Townhall Auditorium • Host starts on stage'
+                    : 'Townhall Auditorium • Seat auto-assigned (listening mode)'
+                  : '1 color per person • Name & color lock once you join'}
               </p>
             </div>
           </div>
@@ -270,7 +281,11 @@ export function ProfileModal() {
               onClick={handleJoinTeam}
               className="w-full rounded-2xl bg-sky-400 py-3 text-sm font-bold text-slate-950 shadow-lg shadow-sky-400/25 transition hover:bg-sky-300 disabled:cursor-not-allowed disabled:opacity-45"
             >
-              Take My Seat in War Room
+              {isAuditorium
+                ? willStartAsHost
+                  ? 'Enter Stage as Host'
+                  : 'Take My Auditorium Seat'
+                : 'Take My Seat in War Room'}
             </button>
           </div>
         ) : (
@@ -303,7 +318,7 @@ export function ProfileModal() {
 
             <div>
               <span className="text-[11px] font-semibold text-slate-300">
-                Avatar Color (1 color per person)
+                {isAuditorium ? 'Avatar Color' : 'Avatar Color (1 color per person)'}
               </span>
               <div className="mt-1.5 flex flex-wrap gap-1.5">
                 {AVATAR_COLOR_OPTIONS.map((opt, idx) => {
@@ -421,7 +436,11 @@ export function ProfileModal() {
               disabled={!customName.trim()}
               className="w-full rounded-2xl bg-emerald-400 py-3 text-sm font-bold text-slate-950 shadow-lg shadow-emerald-400/20 transition hover:bg-emerald-300 disabled:opacity-45"
             >
-              Join Room
+              {isAuditorium
+                ? willStartAsHost
+                  ? 'Enter Stage as Host'
+                  : 'Join Auditorium'
+                : 'Join Room'}
             </button>
           </form>
         )}
