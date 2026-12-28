@@ -48,12 +48,6 @@ const SHOWCASE_SLIDES = [
   },
 ];
 
-function formatLiveClock(date: Date): string {
-  const time = date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  const day = date.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
-  return `${time} • ${day}`;
-}
-
 /* ---------------- Create Room Popup ---------------- */
 
 function CreateRoomModal({ onClose }: { onClose: () => void }) {
@@ -422,14 +416,8 @@ export function HomeScreen() {
   const [isJoining, setIsJoining] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
   const [slideIdx, setSlideIdx] = useState(0);
-  const [clockText, setClockText] = useState(() => formatLiveClock(new Date()));
 
   const pendingJoin = useRoomStore((s) => s.pendingJoin);
-
-  useEffect(() => {
-    const id = window.setInterval(() => setClockText(formatLiveClock(new Date())), 30_000);
-    return () => window.clearInterval(id);
-  }, []);
 
   useEffect(() => {
     const id = window.setInterval(
@@ -545,17 +533,6 @@ export function HomeScreen() {
               Aerolette Groups
             </span>
           </div>
-        </div>
-
-        <div className="flex items-center gap-3">
-          <span className="hidden text-xs font-medium text-[#2c4b50] md:inline">{clockText}</span>
-          <span className="hidden rounded-full border border-[#dbe8e5] bg-white/85 px-3 py-1 text-[11px] font-semibold text-[#0e2e33] shadow-sm backdrop-blur-md sm:inline-flex">
-            Desktop HQ
-          </span>
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#9fd7cb] bg-white/90 px-3 py-1 text-[11px] font-semibold text-[#0c7f74] shadow-sm backdrop-blur-md">
-            <span className="h-1.5 w-1.5 rounded-full bg-[#0f9d8f]" />
-            Live Server Ready
-          </span>
         </div>
       </header>
 

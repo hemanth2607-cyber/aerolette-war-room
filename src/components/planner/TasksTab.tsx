@@ -17,9 +17,6 @@ export function TasksTab() {
     new Set([
       selfName,
       'Host',
-      'Product Lead',
-      'Growth Lead',
-      'Operations Lead',
       ...members.map((m) => m.name),
       ...tasks.map((t) => t.assigneeName),
     ])
@@ -125,7 +122,12 @@ export function TasksTab() {
         </form>
 
         <div className="mt-3 space-y-2">
-          {tasks.map((task) => (
+          {tasks.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-white/10 py-6 text-center text-xs text-slate-400">
+              No action items yet. Add one above.
+            </div>
+          ) : (
+            tasks.map((task) => (
             <div
               key={task.id}
               className={`group flex items-start gap-2.5 rounded-xl border p-2.5 transition ${
@@ -203,7 +205,8 @@ export function TasksTab() {
                 <Trash2 className="h-3.5 w-3.5" />
               </button>
             </div>
-          ))}
+            ))
+          )}
         </div>
       </section>
 
@@ -242,7 +245,12 @@ export function TasksTab() {
         </form>
 
         <div className="mt-3 space-y-2">
-          {decisions.map((d) => (
+          {decisions.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-amber-300/20 py-6 text-center text-xs text-amber-100/60">
+              No decisions logged yet. Pin a chat message or log one above.
+            </div>
+          ) : (
+            decisions.map((d) => (
             <div
               key={d.id}
               className="group flex items-start justify-between gap-2 rounded-xl border border-amber-300/20 bg-amber-400/[0.06] p-3"
@@ -261,7 +269,8 @@ export function TasksTab() {
                 <Trash2 className="h-3.5 w-3.5" />
               </button>
             </div>
-          ))}
+            ))
+          )}
         </div>
       </section>
     </div>

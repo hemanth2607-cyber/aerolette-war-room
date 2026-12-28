@@ -509,25 +509,6 @@ export function SpatialRoom() {
         </button>
       </div>
 
-      {/* Subtle Bottom-Left Controls Hint */}
-      <div className="pointer-events-none absolute bottom-22 left-3 z-10 hidden items-center gap-2 rounded-xl border border-white/10 bg-[#232735]/72 px-3 py-1.5 text-[11px] text-slate-300 backdrop-blur-md md:flex">
-        {meetingMode === 'auditorium' ? (
-          <span>
-            {isAuditoriumAudience
-              ? 'Townhall Auditorium • Front-facing view toward stage & screen'
-              : 'Townhall Auditorium (Host) • WASD to walk stage • Full hall camera'}
-          </span>
-        ) : (
-          <>
-            <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] text-white">
-              WASD
-            </span>
-            <span>walk</span>
-            <span className="text-white/25">•</span>
-            <span>Click chairs / floor / podium / screen</span>
-          </>
-        )}
-      </div>
       {/* Full Screen Presentation / Smart Board Overlay */}
       <ScreenFullscreenOverlay />
     </div>

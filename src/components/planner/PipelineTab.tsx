@@ -30,10 +30,8 @@ export function PipelineTab() {
 
   const ownerNames = Array.from(
     new Set([
+      selfName,
       'Host',
-      'Product Lead',
-      'Growth Lead',
-      'Operations Lead',
       ...members.map((m) => m.name),
       ...pipeline.map((c) => c.ownerName),
     ])

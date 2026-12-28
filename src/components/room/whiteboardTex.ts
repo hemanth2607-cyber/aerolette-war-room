@@ -265,6 +265,22 @@ export class WhiteboardTextureController {
     const gap = 36;
     const startY = 250;
 
+    if (planner.phases.length === 0) {
+      ctx.fillStyle = '#f8fafc';
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([12, 10]);
+      roundRectPath(ctx, 40, startY, W - 80, cardH, 22);
+      ctx.fill();
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#475569';
+      ctx.font = '600 26px "Plus Jakarta Sans", system-ui, sans-serif';
+      ctx.fillText('No goal cards yet — open Board to add your first card', W / 2, startY + cardH / 2);
+    }
+
     planner.phases.slice(0, 3).forEach((phase, idx) => {
       const cx = 40 + idx * (cardW + gap);
       const checked = phase.gates.filter((g) => g.checked).length;

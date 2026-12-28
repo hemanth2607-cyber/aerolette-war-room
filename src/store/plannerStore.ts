@@ -15,7 +15,7 @@ import { createId } from '../utils/id';
 import { isValidPlanner } from '../utils/validate';
 import { realtimeManager } from './realtime/manager';
 
-let storageKey = 'awr:planner:v2';
+let storageKey = 'awr:planner:v3';
 let broadcastTimer: number | null = null;
 let pendingBroadcast: PlannerStateData | null = null;
 
@@ -59,6 +59,8 @@ interface PlannerStoreState {
   loadRoom: (roomId: string) => void;
   applyRemotePlanner: (planner: PlannerStateData) => void;
   setAgenda: (agenda: string, by: string) => void;
+  addPhase: (title: string, ownerName: string, accentColor: string, by: string) => void;
+  deletePhase: (phaseId: string, by: string) => void;
   updatePhase: (phaseId: string, patch: Partial<Omit<RoadmapPhase, 'id' | 'gates'>>, by: string) => void;
   setPhaseStatus: (phaseId: string, status: PhaseStatus, by: string) => void;
   toggleGate: (phaseId: string, gateId: string, by: string) => void;
@@ -125,7 +127,7 @@ export const usePlannerStore = create<PlannerStoreState>((set, get) => {
     planner: loadInitialPlanner(),
 
     loadRoom: (roomId) => {
-      storageKey = `awr:planner:v2:${roomId}`;
+      storageKey = `awr:planner:v3:${roomId}`;
       set({ planner: loadInitialPlanner() });
     },
 
@@ -138,6 +140,31 @@ export const usePlannerStore = create<PlannerStoreState>((set, get) => {
 
     setAgenda: (agenda, by) => {
       commit(bump(by, { agenda }));
+    },
+
+    addPhase: (title, ownerName, accentColor, by) => {
+      const existing = get().planner.phases;
+      const nextNum =
+        existing.reduce((max, p) => Math.max(max, p.phaseNumber), 0) + 1;
+      const newPhase: RoadmapPhase = {
+        id: createId('phase'),
+        phaseNumber: nextNum,
+        title: title.trim(),
+        subtitle: '',
+        ownerId: ownerName.toLowerCase().replace(/\s+/g, '-') || 'host',
+        ownerName: ownerName.trim() || 'Host',
+        accentColor,
+        status: 'active',
+        targetMilestone: '',
+        summary: '',
+        gates: [],
+      };
+      commit(bump(by, { phases: [...existing, newPhase] }));
+    },
+
+    deletePhase: (phaseId, by) => {
+      const phases = get().planner.phases.filter((p) => p.id !== phaseId);
+      commit(bump(by, { phases }));
     },
 
     updatePhase: (phaseId, patch, by) => {
