@@ -19,6 +19,7 @@ import {
 import { useRoomStore } from '../../store/roomStore';
 import type { MeetingMode } from '../../types';
 import { formatMeetingCode, isValidMeetingCode } from '../../utils/meetingCode';
+import Lightfall from './Lightfall';
 
 const SHOWCASE_SLIDES = [
   {
@@ -480,17 +481,56 @@ export function HomeScreen() {
   const activeSlide = SHOWCASE_SLIDES[slideIdx];
 
   return (
-    <div className="war-scroll relative flex h-screen w-screen flex-col overflow-y-auto bg-[#f7faf9] text-[#0e2e33]">
-      {/* Soft clinical mint ambience */}
+    <div
+      className="war-scroll relative flex h-screen w-screen flex-col overflow-y-auto text-white"
+      style={{
+        background:
+          'linear-gradient(124deg, #061419 0%, #0b242b 36%, #113b42 54%, #dceee9 84%, #f4faf8 100%)',
+      }}
+    >
+      {/* Unique Dual Dark + Light Aerolette Lightfall Backdrop (React Bits) */}
       <div className="pointer-events-none fixed inset-0 overflow-hidden">
-        <div className="absolute -top-48 right-[-10%] h-[560px] w-[640px] rounded-full bg-[#b9e7df]/40 blur-[150px]" />
-        <div className="absolute -bottom-40 left-[-8%] h-[420px] w-[520px] rounded-full bg-[#d7efe9]/50 blur-[140px]" />
+        <Lightfall
+          colors={['#5fe0cd', '#14b8a6', '#38bdf8', '#f0fdfa', '#fde68a', '#0f766e']}
+          backgroundColor="#07191f"
+          speed={0.42}
+          streakCount={28}
+          streakWidth={1.05}
+          streakLength={1.25}
+          glow={1.15}
+          density={0.95}
+          twinkle={0.45}
+          zoom={1.1}
+          backgroundGlow={0.35}
+          headGlow={1.1}
+          depth={0.9}
+          bloom={0.85}
+          opacity={0.78}
+          mouseInteraction
+          mouseStrength={0.6}
+          mouseRadius={0.32}
+          holdToWarp
+          mixBlendMode="screen"
+          className="h-full w-full"
+        />
+
+        {/* Sculpted Light-to-Dark Horizon Veil so both themes breathe harmoniously */}
+        <div
+          className="absolute inset-0"
+          style={{
+            background:
+              'radial-gradient(circle at 12% 18%, rgba(6, 20, 25, 0.58) 0%, transparent 52%), linear-gradient(122deg, rgba(6, 20, 25, 0.72) 0%, rgba(11, 36, 43, 0.42) 48%, rgba(235, 247, 244, 0.72) 78%, rgba(247, 250, 249, 0.92) 100%)',
+          }}
+        />
+
+        {/* Crisp subtle diagonal glass highlight where dark meets light */}
+        <div className="absolute -top-32 right-[18%] h-[140%] w-px rotate-[28deg] bg-gradient-to-b from-transparent via-teal-200/45 to-transparent" />
       </div>
 
       {/* Top Bar */}
       <header className="relative z-10 mx-auto flex w-full max-w-7xl items-center justify-between gap-4 px-6 py-5 lg:px-10">
         <div className="flex items-center gap-3">
-          <div className="flex h-12 w-12 items-center justify-center overflow-hidden rounded-2xl border border-[#dbe8e5] bg-[#fbfaf6] shadow-sm">
+          <div className="flex h-12 w-12 items-center justify-center overflow-hidden rounded-2xl border border-white/25 bg-[#fbfaf6] shadow-[0_8px_24px_rgba(0,0,0,0.28)]">
             <img
               src="/aerolette-logo.jpeg"
               alt="Aerolette logo"
@@ -498,21 +538,21 @@ export function HomeScreen() {
             />
           </div>
           <div className="leading-tight">
-            <span className="block text-base font-bold tracking-tight text-[#0e2e33]">
+            <span className="block text-base font-bold tracking-tight text-white">
               War Room
             </span>
-            <span className="block text-[11px] font-medium tracking-[0.14em] text-[#5c7478] uppercase">
+            <span className="block text-[11px] font-medium tracking-[0.14em] text-teal-200/80 uppercase">
               Aerolette Groups
             </span>
           </div>
         </div>
 
         <div className="flex items-center gap-3">
-          <span className="hidden text-xs font-medium text-[#5c7478] md:inline">{clockText}</span>
-          <span className="hidden rounded-full border border-[#dbe8e5] bg-white/80 px-3 py-1 text-[11px] font-semibold text-[#35555a] backdrop-blur-md sm:inline-flex">
+          <span className="hidden text-xs font-medium text-[#2c4b50] md:inline">{clockText}</span>
+          <span className="hidden rounded-full border border-[#dbe8e5] bg-white/85 px-3 py-1 text-[11px] font-semibold text-[#0e2e33] shadow-sm backdrop-blur-md sm:inline-flex">
             Desktop HQ
           </span>
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#bfe3db] bg-[#e7f5f2] px-3 py-1 text-[11px] font-semibold text-[#0c7f74]">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#9fd7cb] bg-white/90 px-3 py-1 text-[11px] font-semibold text-[#0c7f74] shadow-sm backdrop-blur-md">
             <span className="h-1.5 w-1.5 rounded-full bg-[#0f9d8f]" />
             Live Server Ready
           </span>
@@ -521,17 +561,17 @@ export function HomeScreen() {
 
       {/* Main Hero */}
       <main className="relative z-10 mx-auto grid w-full max-w-7xl flex-1 grid-cols-1 items-center gap-12 px-6 py-8 lg:grid-cols-12 lg:gap-10 lg:px-10 lg:py-4">
-        {/* Left Column */}
+        {/* Left Column (Dark Obsidian-Teal Zone) */}
         <section className="flex flex-col items-start lg:col-span-6">
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#bfe3db] bg-white px-3 py-1 text-[11px] font-semibold tracking-wide text-[#0c7f74] shadow-sm">
-            <Sparkles className="h-3 w-3 text-[#0f9d8f]" />
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-teal-300/35 bg-white/10 px-3 py-1 text-[11px] font-semibold tracking-wide text-teal-100 shadow-sm backdrop-blur-md">
+            <Sparkles className="h-3 w-3 text-[#5fe0cd]" />
             Private 3D meeting space
           </span>
 
-          <h1 className="mt-5 text-4xl leading-[1.1] font-bold tracking-[-0.025em] text-[#0e2e33] sm:text-5xl">
+          <h1 className="mt-5 text-4xl leading-[1.1] font-bold tracking-[-0.025em] text-white drop-shadow-[0_2px_18px_rgba(0,0,0,0.3)] sm:text-5xl">
             Structured, private rooms for your team to meet and plan.
           </h1>
-          <p className="mt-4 max-w-lg text-base leading-relaxed text-[#5c7478]">
+          <p className="mt-4 max-w-lg text-base leading-relaxed text-teal-50/80">
             Launch a 10-seat Conference Room or a 150-seat Townhall Auditorium, present files or live notes on the big screen, and chat with speech bubbles above every avatar.
           </p>
 
@@ -540,7 +580,7 @@ export function HomeScreen() {
             <button
               onClick={() => setShowCreate(true)}
               disabled={isJoining}
-              className="inline-flex h-12 shrink-0 items-center justify-center gap-2 rounded-xl bg-[#0f9d8f] px-6 text-sm font-bold text-white shadow-lg shadow-[#0f9d8f]/25 transition hover:bg-[#0c877b] active:scale-[0.98] disabled:opacity-60"
+              className="inline-flex h-12 shrink-0 items-center justify-center gap-2 rounded-xl bg-[#14b8a6] px-6 text-sm font-bold text-[#062126] shadow-[0_12px_30px_rgba(20,184,166,0.38)] transition hover:bg-[#5fe0cd] active:scale-[0.98] disabled:opacity-60"
             >
               <Plus className="h-4 w-4 stroke-[2.6]" />
               <span>Create a Room</span>
@@ -559,10 +599,10 @@ export function HomeScreen() {
                   placeholder="Enter 12-char code (XXXX-XXXX-XXXX)"
                   autoComplete="off"
                   spellCheck={false}
-                  className={`h-12 w-full rounded-xl border bg-white pr-4 pl-10 font-mono text-xs font-semibold tracking-[0.08em] text-[#0e2e33] placeholder:font-sans placeholder:text-xs placeholder:font-normal placeholder:tracking-normal placeholder:text-[#94a9ac] focus:outline-none focus:ring-2 ${
+                  className={`h-12 w-full rounded-xl border bg-white/95 pr-4 pl-10 font-mono text-xs font-semibold tracking-[0.08em] text-[#0e2e33] shadow-lg backdrop-blur-md placeholder:font-sans placeholder:text-xs placeholder:font-normal placeholder:tracking-normal placeholder:text-[#7b9497] focus:outline-none focus:ring-2 ${
                     error
-                      ? 'border-rose-300 focus:border-rose-400 focus:ring-rose-400/15'
-                      : 'border-[#dbe8e5] focus:border-[#0f9d8f] focus:ring-[#0f9d8f]/15'
+                      ? 'border-rose-300 focus:border-rose-400 focus:ring-rose-400/20'
+                      : 'border-white/70 focus:border-[#5fe0cd] focus:ring-[#5fe0cd]/25'
                   }`}
                 />
               </div>
@@ -570,7 +610,7 @@ export function HomeScreen() {
               <button
                 type="submit"
                 disabled={!isValidMeetingCode(codeInput) || isJoining}
-                className="inline-flex h-12 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[#0e2e33] bg-white px-5 text-sm font-semibold text-[#0e2e33] transition hover:bg-[#0e2e33] hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                className="inline-flex h-12 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-white/30 bg-[#0b242b]/80 px-5 text-sm font-semibold text-white backdrop-blur-md transition hover:bg-white hover:text-[#0e2e33] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 {isJoining && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 <span>Join</span>
@@ -580,15 +620,15 @@ export function HomeScreen() {
 
           {/* Error */}
           {error && (
-            <div className="mt-3 flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-medium text-rose-700">
-              <AlertCircle className="h-4 w-4 shrink-0" />
+            <div className="mt-3 flex items-center gap-2 rounded-xl border border-rose-300/40 bg-rose-950/70 px-3.5 py-2 text-xs font-medium text-rose-100 backdrop-blur-md">
+              <AlertCircle className="h-4 w-4 shrink-0 text-rose-300" />
               <span>{error}</span>
             </div>
           )}
 
-          {/* Structured Feature Cards */}
+          {/* Structured Feature Cards (Light Frosted Glass bridge between Dark & Light) */}
           <div className="mt-9 grid w-full grid-cols-1 gap-3 sm:grid-cols-3">
-            <div className="rounded-2xl border border-[#dbe8e5] bg-white p-4 shadow-[0_2px_10px_rgba(14,46,51,0.04)]">
+            <div className="rounded-2xl border border-white/65 bg-white/90 p-4 shadow-[0_14px_34px_rgba(6,20,25,0.2)] backdrop-blur-xl">
               <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#e7f5f2] text-[#0f9d8f]">
                 <Crown className="h-4 w-4" />
               </div>
@@ -597,7 +637,7 @@ export function HomeScreen() {
                 Transfer author rights or disband the room cleanly.
               </p>
             </div>
-            <div className="rounded-2xl border border-[#dbe8e5] bg-white p-4 shadow-[0_2px_10px_rgba(14,46,51,0.04)]">
+            <div className="rounded-2xl border border-white/65 bg-white/90 p-4 shadow-[0_14px_34px_rgba(6,20,25,0.2)] backdrop-blur-xl">
               <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#e7f5f2] text-[#0f9d8f]">
                 <Lock className="h-4 w-4" />
               </div>
@@ -606,21 +646,21 @@ export function HomeScreen() {
                 Give each room a name and add an optional password.
               </p>
             </div>
-            <div className="rounded-2xl border border-[#dbe8e5] bg-white p-4 shadow-[0_2px_10px_rgba(14,46,51,0.04)]">
+            <div className="rounded-2xl border border-white/65 bg-white/90 p-4 shadow-[0_14px_34px_rgba(6,20,25,0.2)] backdrop-blur-xl">
               <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#e7f5f2] text-[#0f9d8f]">
                 <ShieldCheck className="h-4 w-4" />
               </div>
-              <p className="mt-3 text-xs font-bold text-[#0e2e33]">Live whiteboard planner</p>
+              <p className="mt-3 text-xs font-bold text-[#0e2e33]">Live smart board</p>
               <p className="mt-1 text-[11px] leading-relaxed text-[#5c7478]">
-                Edit the roadmap, pipeline and tasks together.
+                Present screens, PDFs, slides, and goals live.
               </p>
             </div>
           </div>
         </section>
 
-        {/* Right Column: Preview Card */}
+        {/* Right Column: Elevated Light Preview Card over Luminous Horizon */}
         <section className="flex flex-col items-center lg:col-span-6">
-          <div className="relative w-full max-w-[580px] overflow-hidden rounded-3xl border border-[#dbe8e5] bg-white p-2 shadow-[0_24px_60px_rgba(14,46,51,0.12)]">
+          <div className="relative w-full max-w-[580px] overflow-hidden rounded-3xl border border-white/80 bg-white/90 p-2 shadow-[0_32px_80px_rgba(6,20,25,0.28)] backdrop-blur-xl">
             <div className="relative aspect-[4/3] w-full overflow-hidden rounded-[20px] bg-[#1c202c]">
               {SHOWCASE_SLIDES.map((slide, idx) => (
                 <img
@@ -645,9 +685,9 @@ export function HomeScreen() {
             </div>
           </div>
 
-          <div className="mt-5 max-w-md text-center">
+          <div className="mt-5 max-w-md rounded-2xl border border-white/60 bg-white/75 px-5 py-3 text-center shadow-sm backdrop-blur-md">
             <h2 className="text-base font-bold text-[#0e2e33]">{activeSlide.title}</h2>
-            <p className="mt-1 text-xs leading-relaxed text-[#5c7478]">{activeSlide.body}</p>
+            <p className="mt-1 text-xs leading-relaxed text-[#48666a]">{activeSlide.body}</p>
             <div className="mt-3 flex items-center justify-center gap-2">
               {SHOWCASE_SLIDES.map((s, idx) => (
                 <button
@@ -657,7 +697,7 @@ export function HomeScreen() {
                   className={`h-1.5 rounded-full transition-all ${
                     idx === slideIdx
                       ? 'w-6 bg-[#0f9d8f]'
-                      : 'w-1.5 bg-[#c9d9d7] hover:bg-[#9fbab7]'
+                      : 'w-1.5 bg-[#9fc3bc] hover:bg-[#0f9d8f]/60'
                   }`}
                 />
               ))}
@@ -667,8 +707,8 @@ export function HomeScreen() {
       </main>
 
       {/* Footer */}
-      <footer className="relative z-10 mx-auto w-full max-w-7xl px-6 py-4 text-center text-[11px] text-[#7b9497] lg:px-10">
-        Aerolette Groups • Desktop &amp; laptop browsers only
+      <footer className="relative z-10 mx-auto w-full max-w-7xl px-6 py-4 text-center text-[11px] text-[#3f5e63] lg:px-10">
+        Aerolette Groups • Desktop &amp; laptop browsers only • Hold anywhere to warp light
       </footer>
 
       {/* Create Room Popup */}
