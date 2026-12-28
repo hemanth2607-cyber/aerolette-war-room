@@ -7,3 +7,8 @@ dist
 tsconfig.tsbuildinfo
 .DS_Store
 repomix-output.*
+
+# Unrelated local projects / scripts in workspace root
+.freebuff/
+fceed/
+heat-monitor/
