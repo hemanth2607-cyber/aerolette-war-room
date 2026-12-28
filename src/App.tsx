@@ -26,30 +26,20 @@ function detectMobileDevice(): boolean {
   return mobileUA || narrowTouch;
 }
 
-function isPageReload(): boolean {
-  if (typeof performance === 'undefined') return false;
-  const nav = performance.getEntriesByType('navigation')[0] as
-    | PerformanceNavigationTiming
-    | undefined;
-  return nav?.type === 'reload';
-}
-
 function getDirectInviteCode(): string {
   if (typeof window === 'undefined') return '';
   const raw = new URLSearchParams(window.location.search).get('room') ?? '';
   if (!raw) return '';
-  if (isPageReload()) {
-    // On refresh, return to clean Home screen without leaving the old code in the URL
-    try {
-      const clean = new URL(window.location.href);
-      clean.searchParams.delete('room');
-      window.history.replaceState(null, '', clean.toString());
-    } catch {
-      // ignore
-    }
-    return '';
-  }
   return isValidMeetingCode(raw) ? normalizeMeetingCode(raw) : '';
+}
+
+function isCurrentUserHost(): boolean {
+  const s = useRoomStore.getState();
+  return (
+    s.hasJoined &&
+    Boolean(s.meetingCode) &&
+    (Boolean(s.selfId && s.hostMemberId === s.selfId) || (!s.hostMemberId && s.isCreatedHost))
+  );
 }
 
 export default function App() {
@@ -94,16 +84,45 @@ export default function App() {
       });
     }
 
-    const handleLeave = () => {
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (isCurrentUserHost()) {
+        // Trigger native browser close/refresh confirmation popup and surface the Host Exit modal
+        e.preventDefault();
+        e.returnValue = '';
+        useRoomStore.getState().setHostExitModalOpen(true);
+        useRoomStore
+          .getState()
+          .pushToast('Transfer author rights or disband the meeting before leaving.', 'warning');
+        return '';
+      }
+      return undefined;
+    };
+
+    const handleKeyRefresh = (e: KeyboardEvent) => {
+      const isRefreshKey =
+        e.key === 'F5' || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'r');
+      if (isRefreshKey && isCurrentUserHost()) {
+        e.preventDefault();
+        useRoomStore.getState().setHostExitModalOpen(true);
+        useRoomStore
+          .getState()
+          .pushToast('Transfer author rights or disband the meeting before refreshing.', 'warning');
+      }
+    };
+
+    const handlePageHide = () => {
       useRoomStore.getState().announceLeave();
     };
-    window.addEventListener('beforeunload', handleLeave);
-    window.addEventListener('pagehide', handleLeave);
+
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    window.addEventListener('keydown', handleKeyRefresh);
+    window.addEventListener('pagehide', handlePageHide);
 
     return () => {
-      window.removeEventListener('beforeunload', handleLeave);
-      window.removeEventListener('pagehide', handleLeave);
-      handleLeave();
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+      window.removeEventListener('keydown', handleKeyRefresh);
+      window.removeEventListener('pagehide', handlePageHide);
+      handlePageHide();
       voiceEngine.dispose();
       realtimeManager.stop();
     };
