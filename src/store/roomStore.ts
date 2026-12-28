@@ -437,7 +437,10 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
         const localMap = loadLocalMeetings();
         const local = localMap[roomKey];
         if (!local) {
-          return { ok: false, error: 'Meeting does not exist.' };
+          return {
+            ok: false,
+            error: 'Server is waking up — please wait a few seconds and try again.',
+          };
         }
         if (local.password) {
           if (!password) {
@@ -527,8 +530,9 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
         isPlannerOpen: false,
       });
       usePlannerStore.getState().loadRoom(nextRoomId);
-      if (meta?.agenda && meta.agenda.trim()) {
-        usePlannerStore.getState().setAgenda(meta.agenda.trim(), 'Meeting Author');
+      // C4: Only stamp initial agenda when creating the meeting — never wipe an active room's planner on join!
+      if (isHost && meta?.agenda && meta.agenda.trim()) {
+        usePlannerStore.getState().setAgenda(meta.agenda.trim(), 'Host');
       }
       get().connectRealtime(false);
       if (isHost) {
@@ -815,6 +819,14 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
         }
         realtimeManager.send({ type: 'member:remove', id: selfId });
       }
+      // H1: Always stop mic & screen capture on leave or remote disband
+      leaveCleanupCallbacks.forEach((fn) => {
+        try {
+          fn();
+        } catch {
+          // ignore
+        }
+      });
       realtimeManager.stop();
       try {
         const cleanUrl = new URL(window.location.href);
@@ -2027,6 +2039,12 @@ let voiceSignalHandler: ((event: Extract<RealtimeEvent, { type: 'rtc:signal' }>)
 let screenSignalHandler:
   | ((event: Extract<RealtimeEvent, { type: 'rtc:screen-signal' }>) => void)
   | null = null;
+const leaveCleanupCallbacks = new Set<() => void>();
+
+export function registerLeaveCleanup(fn: () => void): () => void {
+  leaveCleanupCallbacks.add(fn);
+  return () => leaveCleanupCallbacks.delete(fn);
+}
 
 export function registerVoiceSignalHandler(
   handler: ((event: Extract<RealtimeEvent, { type: 'rtc:signal' }>) => void) | null

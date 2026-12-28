@@ -17,12 +17,32 @@ export function getBackendOrigin(): string {
   return DEFAULT_SERVER_URL.replace(/\/$/, '');
 }
 
+let activeSessionToken = '';
+
+export function setActiveSessionToken(token: string): void {
+  activeSessionToken = token;
+}
+
+export function getActiveSessionToken(): string {
+  return activeSessionToken;
+}
+
 export function resolveMediaUrl(relativeOrAbsolute: string): string {
-  if (/^https?:\/\//i.test(relativeOrAbsolute) || relativeOrAbsolute.startsWith('data:')) {
-    return relativeOrAbsolute;
+  const base =
+    /^https?:\/\//i.test(relativeOrAbsolute) || relativeOrAbsolute.startsWith('data:')
+      ? relativeOrAbsolute
+      : `${getBackendOrigin()}${
+          relativeOrAbsolute.startsWith('/') ? relativeOrAbsolute : `/${relativeOrAbsolute}`
+        }`;
+  if (
+    activeSessionToken &&
+    base.includes('/screen-upload/') &&
+    !base.includes('token=')
+  ) {
+    const sep = base.includes('?') ? '&' : '?';
+    return `${base}${sep}token=${encodeURIComponent(activeSessionToken)}`;
   }
-  const path = relativeOrAbsolute.startsWith('/') ? relativeOrAbsolute : `/${relativeOrAbsolute}`;
-  return `${getBackendOrigin()}${path}`;
+  return base;
 }
 
 export function shouldUseRemoteServer(): boolean {
@@ -94,6 +114,9 @@ class RealtimeManager {
       },
       this.password,
       (meta) => {
+        if (meta.sessionToken) {
+          setActiveSessionToken(meta.sessionToken);
+        }
         this.joinMetaListener?.(meta);
       }
     );
@@ -299,6 +322,9 @@ class RealtimeManager {
       xhr.setRequestHeader('X-File-Name', encodeURIComponent(file.name));
       xhr.setRequestHeader('X-Mime-Type', mimeType);
       xhr.setRequestHeader('X-Uploaded-By', encodeURIComponent(uploadedBy));
+      if (activeSessionToken) {
+        xhr.setRequestHeader('X-Session-Token', activeSessionToken);
+      }
 
       xhr.upload.onprogress = (e) => {
         if (e.lengthComputable && onProgress) {
@@ -339,7 +365,10 @@ class RealtimeManager {
     try {
       const res = await fetch(
         `${getBackendOrigin()}/api/meetings/${encodeURIComponent(clean)}/screen-upload`,
-        { method: 'DELETE' }
+        {
+          method: 'DELETE',
+          headers: activeSessionToken ? { 'X-Session-Token': activeSessionToken } : undefined,
+        }
       );
       return res.ok;
     } catch {
@@ -373,6 +402,7 @@ class RealtimeManager {
     this.errorListener = null;
     this.joinMetaListener = null;
     this.password = '';
+    setActiveSessionToken('');
   }
 }
 

@@ -3,10 +3,13 @@ import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
+import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import cors from 'cors';
 import express from 'express';
 import { Server } from 'socket.io';
+
+const scryptAsync = promisify(crypto.scrypt);
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -75,24 +78,72 @@ function normalizeCode(input) {
 // Authoritative in-memory meeting registry:
 // A meeting code ONLY exists if a host created it and has not disbanded it.
 const rooms = new Map(); // roomId -> Set<socketId>
-const activeMeetings = new Map(); // roomId -> { roomId, code, name, passwordRecord, hostClientKey, hostMemberId, createdAt }
+const activeMeetings = new Map(); // roomId -> meeting object
+const createRateMap = new Map(); // ip -> timestamps[]
+const verifyRateMap = new Map(); // ip -> timestamps[]
 
-function hashPassword(password) {
-  const salt = crypto.randomBytes(16).toString('hex');
-  const hash = crypto.scryptSync(String(password), salt, 32).toString('hex');
-  return { salt, hash };
+function getHttpIp(req) {
+  const xff = req.headers['x-forwarded-for'];
+  if (typeof xff === 'string' && xff.trim().length > 0) {
+    const hops = xff.split(',').map((s) => s.trim()).filter(Boolean);
+    if (hops.length > 0) return hops[hops.length - 1];
+  }
+  return String(req.socket?.remoteAddress || req.ip || 'unknown');
 }
 
-function matchesPassword(password, record) {
+function allowRate(map, ip, maxCount, windowMs) {
+  const now = Date.now();
+  const prev = (map.get(ip) ?? []).filter((t) => now - t < windowMs);
+  if (prev.length >= maxCount) {
+    map.set(ip, prev);
+    return false;
+  }
+  prev.push(now);
+  map.set(ip, prev);
+  return true;
+}
+
+async function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const buf = await scryptAsync(String(password), salt, 32);
+  return { salt, hash: Buffer.from(buf).toString('hex') };
+}
+
+async function matchesPassword(password, record) {
   if (!record?.salt || !record?.hash) return true;
   try {
-    const attempt = crypto.scryptSync(String(password ?? ''), record.salt, 32);
+    const attempt = Buffer.from(await scryptAsync(String(password ?? ''), record.salt, 32));
     const stored = Buffer.from(record.hash, 'hex');
     return attempt.length === stored.length && crypto.timingSafeEqual(attempt, stored);
   } catch {
     return false;
   }
 }
+
+function getAuthenticatedSession(meeting, req) {
+  const headerToken = typeof req.headers['x-session-token'] === 'string' ? req.headers['x-session-token'].trim() : '';
+  const queryToken = typeof req.query?.token === 'string' ? req.query.token.trim() : '';
+  const token = headerToken || queryToken;
+  if (!token || !meeting?.sessions) return null;
+  const sock = meeting.sessions.get(token);
+  if (!sock || !sock.connected || sock.data?.roomId !== meeting.roomId) return null;
+  return sock;
+}
+
+// Sweep abandoned empty meetings older than 30 minutes
+setInterval(() => {
+  const now = Date.now();
+  for (const [roomId, meeting] of activeMeetings.entries()) {
+    const count = rooms.get(roomId)?.size ?? 0;
+    if (count === 0 && now - (meeting.lastActivityAt ?? meeting.createdAt) > 30 * 60 * 1000) {
+      if (meeting.hostGraceTimer) clearTimeout(meeting.hostGraceTimer);
+      if (meeting.emptyTimer) clearTimeout(meeting.emptyTimer);
+      clearRoomUploads(meeting);
+      activeMeetings.delete(roomId);
+      rooms.delete(roomId);
+    }
+  }
+}, 5 * 60 * 1000).unref?.();
 
 function cleanRoomName(name) {
   return typeof name === 'string' ? name.trim().replace(/\s+/g, ' ').slice(0, 40) : '';
@@ -167,7 +218,7 @@ function cleanMode(mode) {
   return mode === 'auditorium' ? 'auditorium' : 'conference';
 }
 
-function ensureUniqueMeeting(clientKey, name, password, agenda, mode) {
+async function ensureUniqueMeeting(clientKey, name, password, agenda, mode) {
   let code = generateFormattedCode();
   let roomId = `awr-${normalizeCode(code)}`;
   while (activeMeetings.has(roomId)) {
@@ -176,6 +227,7 @@ function ensureUniqueMeeting(clientKey, name, password, agenda, mode) {
   }
   const rawPassword = cleanPassword(password);
   const meetingMode = cleanMode(mode);
+  const now = Date.now();
   const meeting = {
     roomId,
     code,
@@ -185,10 +237,14 @@ function ensureUniqueMeeting(clientKey, name, password, agenda, mode) {
     allowAudienceChat: meetingMode === 'conference',
     screenContent: { kind: 'planner' },
     uploads: new Map(),
-    passwordRecord: rawPassword ? hashPassword(rawPassword) : null,
+    sessions: new Map(), // sessionToken -> socket
+    passwordRecord: rawPassword ? await hashPassword(rawPassword) : null,
     hostClientKey: String(clientKey || '').slice(0, 64),
     hostMemberId: null,
-    createdAt: Date.now(),
+    hostGraceTimer: null,
+    emptyTimer: null,
+    lastActivityAt: now,
+    createdAt: now,
   };
   activeMeetings.set(roomId, meeting);
   return meeting;
@@ -203,9 +259,13 @@ app.get('/health', (_req, res) => {
   });
 });
 
-app.post('/api/meetings', (req, res) => {
+app.post('/api/meetings', async (req, res) => {
+  if (!allowRate(createRateMap, getHttpIp(req), 20, 10 * 60 * 1000)) {
+    res.status(429).json({ ok: false, error: 'Too many rooms created. Please wait a few minutes.' });
+    return;
+  }
   const clientKey = typeof req.body?.clientKey === 'string' ? req.body.clientKey : crypto.randomUUID();
-  const meeting = ensureUniqueMeeting(
+  const meeting = await ensureUniqueMeeting(
     clientKey,
     req.body?.name,
     req.body?.password,
@@ -243,14 +303,13 @@ app.get('/api/meetings/:code', (req, res) => {
     agenda: meeting.agenda,
     mode: meeting.mode,
     allowAudienceChat: meeting.allowAudienceChat,
-    screenContent: meeting.screenContent,
     hasPassword: Boolean(meeting.passwordRecord),
     hostMemberId: meeting.hostMemberId,
     memberCount,
   });
 });
 
-// Stream binary presentation file (up to 105 MB) directly to disk — zero base64 heap blowup!
+// Stream binary presentation file (up to 105 MB) directly to disk — requires valid room session token!
 app.post('/api/meetings/:code/screen-upload', (req, res) => {
   const clean = normalizeCode(req.params.code);
   const roomId = `awr-${clean}`;
@@ -258,6 +317,21 @@ app.post('/api/meetings/:code/screen-upload', (req, res) => {
   if (!meeting) {
     req.resume();
     res.status(404).json({ ok: false, error: 'Meeting does not exist.' });
+    return;
+  }
+  const authSocket = getAuthenticatedSession(meeting, req);
+  if (!authSocket) {
+    req.resume();
+    res.status(401).json({ ok: false, error: 'Join the meeting before uploading files.' });
+    return;
+  }
+  if (
+    meeting.mode === 'auditorium' &&
+    meeting.hostMemberId &&
+    meeting.hostMemberId !== authSocket.data.memberId
+  ) {
+    req.resume();
+    res.status(403).json({ ok: false, error: 'Only the host can upload files in Auditorium mode.' });
     return;
   }
 
@@ -386,12 +460,20 @@ app.post('/api/meetings/:code/screen-upload', (req, res) => {
   });
 });
 
-// Serve uploaded file with HTTP Range streaming (fast for 100 MB PDFs via pdf.js!)
+// Serve uploaded file with HTTP Range streaming — requires valid room session token!
 app.get('/api/meetings/:code/screen-upload/:id', (req, res) => {
   const clean = normalizeCode(req.params.code);
   const roomId = `awr-${clean}`;
   const meeting = clean.length === 12 ? activeMeetings.get(roomId) : undefined;
-  const item = meeting?.uploads.get(String(req.params.id || ''));
+  if (!meeting) {
+    res.status(404).end();
+    return;
+  }
+  if (!getAuthenticatedSession(meeting, req)) {
+    res.status(401).json({ ok: false, error: 'Unauthorized.' });
+    return;
+  }
+  const item = meeting.uploads.get(String(req.params.id || ''));
   if (!item || !item.filePath || !fs.existsSync(item.filePath)) {
     res.status(404).end();
     return;
@@ -440,13 +522,30 @@ app.delete('/api/meetings/:code/screen-upload', (req, res) => {
     res.status(404).json({ ok: false, error: 'Meeting does not exist.' });
     return;
   }
+  const authSocket = getAuthenticatedSession(meeting, req);
+  if (!authSocket) {
+    res.status(401).json({ ok: false, error: 'Unauthorized.' });
+    return;
+  }
+  if (
+    meeting.mode === 'auditorium' &&
+    meeting.hostMemberId &&
+    meeting.hostMemberId !== authSocket.data.memberId
+  ) {
+    res.status(403).json({ ok: false, error: 'Only the host can remove files in Auditorium mode.' });
+    return;
+  }
   clearRoomUploads(meeting);
   meeting.screenContent = { kind: 'planner' };
   io.to(roomId).emit('room:event', { type: 'screen:set', content: { kind: 'planner' } });
   res.json({ ok: true });
 });
 
-app.post('/api/meetings/:code/verify', (req, res) => {
+app.post('/api/meetings/:code/verify', async (req, res) => {
+  if (!allowRate(verifyRateMap, getHttpIp(req), 20, 5 * 60 * 1000)) {
+    res.status(429).json({ ok: false, error: 'Too many password attempts. Please wait a few minutes.' });
+    return;
+  }
   const clean = normalizeCode(req.params.code);
   const roomId = `awr-${clean}`;
   const meeting = clean.length === 12 ? activeMeetings.get(roomId) : undefined;
@@ -454,7 +553,7 @@ app.post('/api/meetings/:code/verify', (req, res) => {
     res.status(404).json({ ok: false, exists: false, error: 'Meeting does not exist.' });
     return;
   }
-  if (!matchesPassword(req.body?.password, meeting.passwordRecord)) {
+  if (!(await matchesPassword(req.body?.password, meeting.passwordRecord))) {
     res.status(401).json({ ok: false, wrongPassword: true, error: 'Incorrect password.' });
     return;
   }
@@ -543,6 +642,11 @@ function disbandRoom(roomId, reason) {
     clearTimeout(meeting.hostGraceTimer);
     meeting.hostGraceTimer = null;
   }
+  if (meeting?.emptyTimer) {
+    clearTimeout(meeting.emptyTimer);
+    meeting.emptyTimer = null;
+  }
+  meeting?.sessions?.clear?.();
   clearRoomUploads(meeting);
   const socketsInRoom = [...(rooms.get(roomId) ?? [])]
     .map((id) => io.sockets.sockets.get(id))
@@ -570,15 +674,28 @@ io.on('connection', (socket) => {
   let lastSfxAt = 0;
 
   const leave = () => {
-    const { roomId, memberId } = socket.data;
+    const { roomId, memberId, sessionToken } = socket.data;
     if (!roomId) return;
     socket.leave(roomId);
     const set = rooms.get(roomId);
     set?.delete(socket.id);
 
     const meeting = activeMeetings.get(roomId);
+    if (meeting && sessionToken) {
+      meeting.sessions?.delete?.(sessionToken);
+    }
     if (memberId && !holderOf(roomId, memberId)) {
       io.to(roomId).emit('room:event', { type: 'member:remove', id: memberId });
+
+      // Clear live screen share if the active presenter disconnected (H8)
+      if (
+        meeting &&
+        meeting.screenContent?.kind === 'screenshare' &&
+        meeting.screenContent.presenterId === memberId
+      ) {
+        meeting.screenContent = { kind: 'planner' };
+        io.to(roomId).emit('room:event', { type: 'screen:set', content: { kind: 'planner' } });
+      }
 
       // If the host disconnected unexpectedly (e.g. accidental refresh), give them a
       // 15-second grace window to reconnect with the same tab key before promoting someone else.
@@ -603,19 +720,28 @@ io.on('connection', (socket) => {
       }
     }
 
-    if (set && set.size === 0) {
-      if (meeting?.hostGraceTimer) {
-        clearTimeout(meeting.hostGraceTimer);
-        meeting.hostGraceTimer = null;
-      }
-      rooms.delete(roomId);
-      clearRoomUploads(activeMeetings.get(roomId));
-      activeMeetings.delete(roomId);
+    // Keep an empty room alive for 20s so a solo host refreshing doesn't lose the meeting or files (C3)
+    if (set && set.size === 0 && meeting) {
+      meeting.lastActivityAt = Date.now();
+      if (meeting.emptyTimer) clearTimeout(meeting.emptyTimer);
+      meeting.emptyTimer = setTimeout(() => {
+        meeting.emptyTimer = null;
+        const curSet = rooms.get(roomId);
+        if (curSet && curSet.size > 0) return;
+        if (meeting.hostGraceTimer) {
+          clearTimeout(meeting.hostGraceTimer);
+          meeting.hostGraceTimer = null;
+        }
+        meeting.sessions?.clear?.();
+        clearRoomUploads(meeting);
+        rooms.delete(roomId);
+        activeMeetings.delete(roomId);
+      }, 20000);
     }
     socket.data = {};
   };
 
-  socket.on('room:join', (msg, ack) => {
+  socket.on('room:join', async (msg, ack) => {
     const roomId = msg?.roomId;
     if (typeof roomId !== 'string' || !ROOM_RE.test(roomId)) {
       ack?.({ ok: false, code: 'invalid_code', message: 'Invalid meeting code.' });
@@ -629,18 +755,26 @@ io.on('connection', (socket) => {
       socket.emit('room:error', { code: 'meeting_not_found', message: 'Meeting does not exist.' });
       return;
     }
-    if (meeting.passwordRecord && !matchesPassword(msg?.password, meeting.passwordRecord)) {
+    if (meeting.passwordRecord && !(await matchesPassword(msg?.password, meeting.passwordRecord))) {
       ack?.({ ok: false, code: 'wrong_password', message: 'Incorrect password.' });
       socket.emit('room:error', { code: 'wrong_password', message: 'Incorrect password.' });
       return;
     }
 
+    // If this socket is already in the room, just clean its old slot safely before re-registering
     leave();
-    socket.data = { roomId, key: String(msg.clientKey ?? socket.id).slice(0, 64) };
+    const sessionToken = crypto.randomBytes(24).toString('hex');
+    socket.data = { roomId, key: String(msg.clientKey ?? socket.id).slice(0, 64), sessionToken };
     socket.join(roomId);
     if (!rooms.has(roomId)) rooms.set(roomId, new Set());
     rooms.get(roomId).add(socket.id);
+    meeting.sessions.set(sessionToken, socket);
+    meeting.lastActivityAt = Date.now();
 
+    if (meeting.emptyTimer) {
+      clearTimeout(meeting.emptyTimer);
+      meeting.emptyTimer = null;
+    }
     // If the original Author tab refreshed and came back within the grace window, cancel promotion
     if (meeting.hostClientKey === socket.data.key && meeting.hostGraceTimer) {
       clearTimeout(meeting.hostGraceTimer);
@@ -654,6 +788,7 @@ io.on('connection', (socket) => {
       allowAudienceChat: meeting.allowAudienceChat,
       hostMemberId: meeting.hostMemberId,
       isHostClient: meeting.hostClientKey === socket.data.key,
+      sessionToken,
     });
     if (meeting.hostMemberId) {
       socket.emit('room:event', { type: 'host:changed', hostMemberId: meeting.hostMemberId });
@@ -743,8 +878,24 @@ io.on('connection', (socket) => {
         return;
       }
       socket.data.memberId = id;
+      socket.data.displayName = m.name.slice(0, 80);
+      socket.data.displayRole = m.role.slice(0, 80);
+      meeting.lastActivityAt = now;
 
       // Bind creator's memberId as authoritative Host/Author when they first sit down
+      const isHostMember =
+        meeting.hostMemberId === id || (!meeting.hostMemberId && meeting.hostClientKey === key);
+      if (meeting.mode === 'auditorium' && !isHostMember) {
+        // C2: Force non-host auditorium members into safe audience state on every upsert
+        event.member = {
+          ...m,
+          onStage: false,
+          isMuted: true,
+          isSpeaking: false,
+          audioLevel: 0,
+        };
+      }
+
       if (!meeting.hostMemberId && meeting.hostClientKey === key) {
         meeting.hostMemberId = id;
         io.to(roomId).emit('room:event', { type: 'host:changed', hostMemberId: id });
@@ -779,6 +930,7 @@ io.on('connection', (socket) => {
     } else if (event.type === 'screen:set') {
       const c = event.content;
       if (!isObj(c)) return;
+      if (meeting.mode === 'auditorium' && meeting.hostMemberId !== memberId) return;
       if (c.kind === 'planner') {
         clearRoomUploads(meeting);
         meeting.screenContent = { kind: 'planner' };
@@ -797,17 +949,28 @@ io.on('connection', (socket) => {
           title: c.title,
           body: c.body,
           theme: c.theme,
-          updatedBy: typeof c.updatedBy === 'string' ? c.updatedBy.slice(0, 80) : 'Team',
+          updatedBy: socket.data.displayName || 'Team',
           updatedAt: now,
         };
         event.content = meeting.screenContent;
       } else if (c.kind === 'screenshare') {
-        if (meeting.mode === 'auditorium' && meeting.hostMemberId !== memberId) return;
         if (c.presenterId !== memberId) return;
+        // H8: Allow one presenter at a time (host can override)
+        if (
+          meeting.screenContent?.kind === 'screenshare' &&
+          meeting.screenContent.presenterId !== memberId &&
+          meeting.hostMemberId !== memberId
+        ) {
+          socket.emit('room:error', {
+            code: 'presenter_busy',
+            message: 'Someone else is already presenting right now.',
+          });
+          return;
+        }
         meeting.screenContent = {
           kind: 'screenshare',
           presenterId: memberId,
-          presenterName: typeof c.presenterName === 'string' ? c.presenterName.slice(0, 80) : 'Presenter',
+          presenterName: socket.data.displayName || 'Presenter',
           startedAt: now,
         };
         event.content = meeting.screenContent;
@@ -850,13 +1013,23 @@ io.on('connection', (socket) => {
         });
         return;
       }
+      // Prevent impersonation: overwrite senderName, senderRole, and kind from server session
+      event.message = {
+        ...m,
+        senderId: memberId,
+        senderName: socket.data.displayName || m.senderName,
+        senderRole: socket.data.displayRole || m.senderRole,
+        kind: 'chat',
+      };
     } else if (event.type === 'chat:react') {
       if (event.userId !== memberId || !isNonEmptyStr(event.messageId, 80) || !isNonEmptyStr(event.emoji, 16)) return;
     } else if (event.type === 'chat:pin') {
+      if (meeting.mode === 'auditorium' && meeting.hostMemberId !== memberId) return;
       if (!isNonEmptyStr(event.messageId, 80) || !isBasicDecision(event.decision)) return;
     } else if (event.type === 'typing') {
       if (event.userId !== memberId || typeof event.isTyping !== 'boolean') return;
     } else if (event.type === 'planner:replace') {
+      if (meeting.mode === 'auditorium' && meeting.hostMemberId !== memberId) return;
       if (!isBasicPlanner(event.planner)) return;
       event.planner = { ...event.planner, updatedAt: now };
     } else if (event.type === 'sfx:play') {

@@ -1,8 +1,8 @@
-import { registerVoiceSignalHandler, useRoomStore } from '../store/roomStore';
+import { registerLeaveCleanup, registerVoiceSignalHandler, useRoomStore } from '../store/roomStore';
 import { realtimeManager } from '../store/realtime/manager';
 import type { RealtimeEvent, SignalingMessage } from '../types';
 
-function buildRtcConfig(): RTCConfiguration {
+export function buildRtcConfig(): RTCConfiguration {
   const iceServers: RTCIceServer[] = [{ urls: 'stun:stun.l.google.com:19302' }];
   const turnUrl = import.meta.env.VITE_TURN_URL;
   if (turnUrl) {
@@ -33,6 +33,7 @@ class VoiceEngine {
   private enabling = false;
   private prevMemberIds = new Set<string>();
   private unsubscribe: (() => void) | null = null;
+  private unregisterLeave: (() => void) | null = null;
   private lastSpokeAt = 0;
 
   init(): void {
@@ -63,14 +64,17 @@ class VoiceEngine {
     registerVoiceSignalHandler((event) => {
       void this.handleSignal(event);
     });
+    this.unregisterLeave = registerLeaveCleanup(() => this.fullDisconnect());
   }
 
   dispose(): void {
+    this.unregisterLeave?.();
+    this.unregisterLeave = null;
     registerVoiceSignalHandler(null);
     window.removeEventListener('visibilitychange', this.handleVisibilityChange);
     this.unsubscribe?.();
     this.unsubscribe = null;
-    this.stopVoice();
+    this.fullDisconnect();
   }
 
   private handleVisibilityChange = (): void => {
@@ -167,7 +171,27 @@ class VoiceEngine {
     }
   }
 
+  /** H3: Turns off only your own microphone without disconnecting remote audio you hear. */
   stopVoice(): void {
+    this.active = false;
+    this.cleanupLocalAudio();
+    for (const pc of this.peers.values()) {
+      for (const sender of pc.getSenders()) {
+        if (sender.track?.kind === 'audio') {
+          void sender.replaceTrack(null).catch(() => {});
+        }
+      }
+    }
+
+    const room = useRoomStore.getState();
+    if (room.selfId) {
+      room.setMemberAudioLevel(room.selfId, 0, false);
+    }
+    room.setVoiceMode('chat-only');
+  }
+
+  /** H1: Full teardown on room leave, disband, or unmount. */
+  private fullDisconnect(): void {
     this.active = false;
     this.cleanupLocalAudio();
     for (const [peerId, pc] of this.peers.entries()) {
@@ -345,6 +369,28 @@ class VoiceEngine {
     realtimeManager.send({ type: 'rtc:signal', signal: { roomId, fromId: selfId, toId, kind, payload } });
   }
 
+  /** C6: Safely attaches or replaces local audio track on an existing transceiver so audio stays two-way. */
+  private attachLocalAudioTracks(pc: RTCPeerConnection): void {
+    if (!this.localStream) return;
+    const [audioTrack] = this.localStream.getAudioTracks();
+    if (!audioTrack) return;
+
+    const existingSender = pc
+      .getSenders()
+      .find((s) => s.track?.kind === 'audio' || (s.track === null && pc.getTransceivers().some((t) => t.sender === s && t.receiver.track?.kind === 'audio')));
+    if (existingSender) {
+      const tx = pc.getTransceivers().find((t) => t.sender === existingSender);
+      if (tx && tx.direction !== 'sendrecv') {
+        tx.direction = 'sendrecv';
+      }
+      if (existingSender.track !== audioTrack) {
+        void existingSender.replaceTrack(audioTrack).catch(() => {});
+      }
+      return;
+    }
+    pc.addTrack(audioTrack, this.localStream);
+  }
+
   private connectPeers(): void {
     const { members, selfId, meetingMode, hostMemberId } = useRoomStore.getState();
     // In Townhall Auditorium, only the host broadcasts audio to audience (prevents 150x150 mesh overload)
@@ -353,10 +399,8 @@ class VoiceEngine {
     }
     for (const m of members) {
       if (m.id === selfId || m.isSimulated || !m.isOnline || !this.localStream) continue;
-      const pc = this.ensurePeer(m.id, true);
-      if (pc.getSenders().length === 0) {
-        this.localStream.getTracks().forEach((t) => pc.addTrack(t, this.localStream!));
-      }
+      const pc = this.ensurePeer(m.id, false);
+      this.attachLocalAudioTracks(pc);
     }
   }
 
@@ -434,9 +478,7 @@ class VoiceEngine {
       await this.flushPendingIce(sig.fromId, pc);
 
       if (sig.kind === 'offer') {
-        if (this.localStream && pc.getSenders().length === 0) {
-          this.localStream.getTracks().forEach((t) => pc.addTrack(t, this.localStream!));
-        }
+        this.attachLocalAudioTracks(pc);
         await pc.setLocalDescription();
         if (pc.localDescription) {
           this.signal(sig.fromId, 'answer', pc.localDescription.toJSON());

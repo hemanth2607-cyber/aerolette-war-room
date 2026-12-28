@@ -88,6 +88,7 @@ export function RoadmapTab() {
         <input
           id="agenda-simple"
           type="text"
+          maxLength={400}
           value={planner.agenda}
           onChange={(e) => usePlannerStore.getState().setAgenda(e.target.value, selfName)}
           placeholder="What are we deciding today?"
@@ -105,6 +106,7 @@ export function RoadmapTab() {
             <input
               autoFocus
               type="text"
+              maxLength={160}
               value={newCardTitle}
               onChange={(e) => setNewCardTitle(e.target.value)}
               placeholder="Card title (e.g. Launch Checklist, Sprint Goals…)"
@@ -292,6 +294,7 @@ export function RoadmapTab() {
                     <input
                       autoFocus
                       type="text"
+                      maxLength={240}
                       value={newItem}
                       onChange={(e) => setNewItem(e.target.value)}
                       onKeyDown={(e) => e.key === 'Enter' && handleAddItem(phase.id)}

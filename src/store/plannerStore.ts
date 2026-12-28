@@ -116,12 +116,18 @@ export const usePlannerStore = create<PlannerStoreState>((set, get) => {
     }
   };
 
-  const bump = (by: string, patch: Partial<PlannerStateData>): PlannerStateData => ({
-    ...get().planner,
-    ...patch,
-    updatedAt: Date.now(),
-    updatedBy: by,
-  });
+  const bump = (by: string, patch: Partial<PlannerStateData>): PlannerStateData => {
+    const merged: PlannerStateData = {
+      ...get().planner,
+      ...patch,
+      updatedAt: Date.now(),
+      updatedBy: by.slice(0, 100),
+    };
+    return {
+      ...merged,
+      agenda: merged.agenda.slice(0, 400),
+    };
+  };
 
   return {
     planner: loadInitialPlanner(),
@@ -149,10 +155,10 @@ export const usePlannerStore = create<PlannerStoreState>((set, get) => {
       const newPhase: RoadmapPhase = {
         id: createId('phase'),
         phaseNumber: nextNum,
-        title: title.trim(),
+        title: title.trim().slice(0, 160),
         subtitle: '',
-        ownerId: ownerName.toLowerCase().replace(/\s+/g, '-') || 'host',
-        ownerName: ownerName.trim() || 'Host',
+        ownerId: ownerName.toLowerCase().replace(/\s+/g, '-').slice(0, 80) || 'host',
+        ownerName: ownerName.trim().slice(0, 100) || 'Host',
         accentColor,
         status: 'active',
         targetMilestone: '',
@@ -209,7 +215,7 @@ export const usePlannerStore = create<PlannerStoreState>((set, get) => {
           ...p,
           gates: [
             ...p.gates,
-            { id: createId('gate'), label, metric, checked: false },
+            { id: createId('gate'), label: label.slice(0, 240), metric: metric.slice(0, 120), checked: false },
           ],
         };
       });

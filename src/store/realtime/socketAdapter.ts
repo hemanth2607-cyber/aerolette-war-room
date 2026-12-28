@@ -26,6 +26,7 @@ export interface RoomJoinMeta {
   allowAudienceChat?: boolean;
   hostMemberId?: string | null;
   isHostClient?: boolean;
+  sessionToken?: string;
 }
 
 export class SocketIoAdapter implements RealtimeAdapter {
@@ -71,6 +72,7 @@ export class SocketIoAdapter implements RealtimeAdapter {
           allowAudienceChat?: boolean;
           hostMemberId?: string | null;
           isHostClient?: boolean;
+          sessionToken?: string;
         }) => {
           if (ack && !ack.ok) {
             onRoomError?.({ code: ack.code, message: ack.message });
@@ -80,6 +82,7 @@ export class SocketIoAdapter implements RealtimeAdapter {
               allowAudienceChat: ack.allowAudienceChat,
               hostMemberId: ack.hostMemberId,
               isHostClient: ack.isHostClient,
+              sessionToken: ack.sessionToken,
             });
           }
         });

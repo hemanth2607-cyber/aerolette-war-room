@@ -1,13 +1,11 @@
 import { realtimeManager } from '../store/realtime/manager';
-import { registerScreenSignalHandler, useRoomStore } from '../store/roomStore';
+import {
+  registerLeaveCleanup,
+  registerScreenSignalHandler,
+  useRoomStore,
+} from '../store/roomStore';
 import type { RealtimeEvent, SignalingMessage } from '../types';
-
-const RTC_CONFIG: RTCConfiguration = {
-  iceServers: [
-    { urls: 'stun:stun.l.google.com:19302' },
-    { urls: 'stun:stun1.l.google.com:19302' },
-  ],
-};
+import { buildRtcConfig } from './voiceEngine';
 
 /**
  * Dedicated WebRTC Live Screen Sharing Engine (Zoom / Google Meet style).
@@ -25,6 +23,7 @@ class ScreenShareEngine {
   private started = false;
   private prevMemberIds = new Set<string>();
   private unsubStore: (() => void) | null = null;
+  private unregisterLeave: (() => void) | null = null;
 
   constructor() {
     this.videoEl = document.createElement('video');
@@ -45,6 +44,7 @@ class ScreenShareEngine {
       document.body.appendChild(this.videoEl);
     }
     registerScreenSignalHandler((evt) => void this.handleSignal(evt));
+    this.unregisterLeave = registerLeaveCleanup(() => this.stopPresenting(false));
 
     this.unsubStore = useRoomStore.subscribe((state) => {
       const nextIds = new Set(state.members.filter((m) => m.isOnline).map((m) => m.id));
@@ -69,6 +69,8 @@ class ScreenShareEngine {
   }
 
   dispose(): void {
+    this.unregisterLeave?.();
+    this.unregisterLeave = null;
     this.stopPresenting(false);
     this.clearRemoteStream();
     registerScreenSignalHandler(null);
@@ -219,7 +221,7 @@ class ScreenShareEngine {
   }
 
   private createPeer(peerId: string): RTCPeerConnection {
-    const pc = new RTCPeerConnection(RTC_CONFIG);
+    const pc = new RTCPeerConnection(buildRtcConfig());
     this.peers.set(peerId, pc);
 
     pc.onicecandidate = (e) => {
