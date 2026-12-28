@@ -2,7 +2,19 @@ import { io, type Socket } from 'socket.io-client';
 import type { MeetingMode, RealtimeEvent, SyncMode } from '../../types';
 import type { RealtimeAdapter } from './types';
 
-export const CLIENT_KEY = crypto.randomUUID?.() ?? Math.random().toString(36).slice(2);
+function getOrCreateTabClientKey(): string {
+  try {
+    const existing = window.sessionStorage.getItem('awr:tab-client-key');
+    if (existing && existing.length >= 8) return existing;
+    const created = crypto.randomUUID?.() ?? Math.random().toString(36).slice(2);
+    window.sessionStorage.setItem('awr:tab-client-key', created);
+    return created;
+  } catch {
+    return crypto.randomUUID?.() ?? Math.random().toString(36).slice(2);
+  }
+}
+
+export const CLIENT_KEY = getOrCreateTabClientKey();
 
 export interface RoomErrorPayload {
   code?: string;

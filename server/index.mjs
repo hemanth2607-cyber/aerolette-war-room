@@ -539,6 +539,10 @@ function getClientIp(socket) {
 
 function disbandRoom(roomId, reason) {
   const meeting = activeMeetings.get(roomId);
+  if (meeting?.hostGraceTimer) {
+    clearTimeout(meeting.hostGraceTimer);
+    meeting.hostGraceTimer = null;
+  }
   clearRoomUploads(meeting);
   const socketsInRoom = [...(rooms.get(roomId) ?? [])]
     .map((id) => io.sockets.sockets.get(id))
@@ -576,26 +580,34 @@ io.on('connection', (socket) => {
     if (memberId && !holderOf(roomId, memberId)) {
       io.to(roomId).emit('room:event', { type: 'member:remove', id: memberId });
 
-      // If the host disconnected unexpectedly while others are still in the room,
-      // promote the next active member so the meeting isn't permanently orphaned.
+      // If the host disconnected unexpectedly (e.g. accidental refresh), give them a
+      // 15-second grace window to reconnect with the same tab key before promoting someone else.
       if (meeting && meeting.hostMemberId === memberId) {
-        const nextSocket = [...(set ?? [])]
-          .map((id) => io.sockets.sockets.get(id))
-          .find((s) => s && isNonEmptyStr(s.data.memberId, 80));
-        if (nextSocket) {
-          meeting.hostMemberId = nextSocket.data.memberId;
-          meeting.hostClientKey = nextSocket.data.key;
-          io.to(roomId).emit('room:event', {
-            type: 'host:changed',
-            hostMemberId: meeting.hostMemberId,
-          });
-        } else {
-          meeting.hostMemberId = null;
-        }
+        meeting.hostMemberId = null;
+        if (meeting.hostGraceTimer) clearTimeout(meeting.hostGraceTimer);
+        meeting.hostGraceTimer = setTimeout(() => {
+          meeting.hostGraceTimer = null;
+          if (!activeMeetings.has(roomId) || meeting.hostMemberId) return;
+          const nextSocket = [...(rooms.get(roomId) ?? [])]
+            .map((id) => io.sockets.sockets.get(id))
+            .find((s) => s && isNonEmptyStr(s.data.memberId, 80));
+          if (nextSocket) {
+            meeting.hostMemberId = nextSocket.data.memberId;
+            meeting.hostClientKey = nextSocket.data.key;
+            io.to(roomId).emit('room:event', {
+              type: 'host:changed',
+              hostMemberId: meeting.hostMemberId,
+            });
+          }
+        }, 15000);
       }
     }
 
     if (set && set.size === 0) {
+      if (meeting?.hostGraceTimer) {
+        clearTimeout(meeting.hostGraceTimer);
+        meeting.hostGraceTimer = null;
+      }
       rooms.delete(roomId);
       clearRoomUploads(activeMeetings.get(roomId));
       activeMeetings.delete(roomId);
@@ -628,6 +640,12 @@ io.on('connection', (socket) => {
     socket.join(roomId);
     if (!rooms.has(roomId)) rooms.set(roomId, new Set());
     rooms.get(roomId).add(socket.id);
+
+    // If the original Author tab refreshed and came back within the grace window, cancel promotion
+    if (meeting.hostClientKey === socket.data.key && meeting.hostGraceTimer) {
+      clearTimeout(meeting.hostGraceTimer);
+      meeting.hostGraceTimer = null;
+    }
 
     ack?.({
       ok: true,

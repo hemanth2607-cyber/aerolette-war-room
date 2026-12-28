@@ -2,7 +2,6 @@ import { create } from 'zustand';
 import {
   AUDITORIUM_SEATS,
   AUDITORIUM_STAGE,
-  AVATAR_COLOR_OPTIONS,
   CHAIR_SLOTS,
   ROOM_ID,
   STAGE_POSITION,
@@ -669,17 +668,10 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
         startRot = seat ? seat.rotation : Math.PI;
       }
 
-      // Unique colors in Conference; cycle cleanly across palette in 150-seat Auditorium
-      const takenColors = new Set(
-        existingNonSelf.map((m) => m.avatarColor.toLowerCase())
-      );
-      const freeColorOpt =
-        !takenColors.has(profile.avatarColor.toLowerCase())
-          ? { color: profile.avatarColor, accent: profile.accentColor }
-          : mode === 'auditorium'
-          ? { color: profile.avatarColor, accent: profile.accentColor }
-          : AVATAR_COLOR_OPTIONS.find((c) => !takenColors.has(c.color.toLowerCase())) ??
-            AVATAR_COLOR_OPTIONS[0];
+      const freeColorOpt = {
+        color: profile.avatarColor,
+        accent: profile.accentColor,
+      };
 
       const selfMember: RoomMember = {
         id: profile.id,
@@ -1879,6 +1871,7 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
         case 'state:snapshot': {
           if (event.targetId !== selfId) return;
           usePlannerStore.getState().applyRemotePlanner(event.planner);
+          let reassignedSeatPatch: Partial<RoomMember> | null = null;
           set((s) => {
             const merged = new Map<string, RoomMember>();
             for (const m of s.members) merged.set(m.id, m);
@@ -1903,14 +1896,13 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
             }
             mergedMsgs.sort((a, b) => a.timestamp - b.timestamp);
             persistChatMessages(mergedMsgs);
-            // Re-resolve our own seat/color if a remote peer already holds it in the snapshot
+            // Re-resolve our own seat if a remote peer already holds it in the snapshot
             const effectiveMode = event.meetingMode ?? s.meetingMode;
             const seatPool = effectiveMode === 'auditorium' ? AUDITORIUM_SEATS : CHAIR_SLOTS;
             const self = merged.get(selfId);
             if (self) {
               const otherMembers = Array.from(merged.values()).filter((m) => m.id !== selfId);
               const takenSeats = new Set(otherMembers.map((m) => m.chairId).filter(Boolean));
-              const takenColors = new Set(otherMembers.map((m) => m.avatarColor.toLowerCase()));
               let updatedSelf = self;
               if (self.chairId && takenSeats.has(self.chairId)) {
                 const freeSeat = seatPool.find((c) => !takenSeats.has(c.id));
@@ -1922,18 +1914,12 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
                   targetPosition: nextPos,
                   rotation: freeSeat ? freeSeat.rotation : Math.PI,
                 };
-              }
-              if (effectiveMode === 'conference' && takenColors.has(self.avatarColor.toLowerCase())) {
-                const freeColor = AVATAR_COLOR_OPTIONS.find(
-                  (c) => !takenColors.has(c.color.toLowerCase())
-                );
-                if (freeColor) {
-                  updatedSelf = {
-                    ...updatedSelf,
-                    avatarColor: freeColor.color,
-                    accentColor: freeColor.accent,
-                  };
-                }
+                reassignedSeatPatch = {
+                  chairId: updatedSelf.chairId,
+                  position: updatedSelf.position,
+                  targetPosition: updatedSelf.targetPosition,
+                  rotation: updatedSelf.rotation,
+                };
               }
               if (updatedSelf !== self) merged.set(selfId, updatedSelf);
             }
@@ -1954,6 +1940,13 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
                   : s.activeSpeakerId,
             };
           });
+          if (reassignedSeatPatch) {
+            realtimeManager.send({
+              type: 'member:patch',
+              id: selfId,
+              patch: reassignedSeatPatch,
+            });
+          }
           break;
         }
         case 'host:changed': {

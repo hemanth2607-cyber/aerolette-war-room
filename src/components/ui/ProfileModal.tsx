@@ -71,15 +71,12 @@ export function ProfileModal() {
   const isCreatedHost = useRoomStore((s) => s.isCreatedHost);
   const hostMemberId = useRoomStore((s) => s.hostMemberId);
   const isPasswordProtected = useRoomStore((s) => s.isPasswordProtected);
-  const members = useRoomStore((s) => s.members);
   const saved = loadSavedProfile();
 
   const isAuditorium = meetingMode === 'auditorium';
   const willStartAsHost = isCreatedHost && !hostMemberId;
 
-  const takenColors = new Set(
-    isAuditorium ? [] : members.map((m) => m.avatarColor.toLowerCase())
-  );
+  const takenColors = new Set<string>();
 
   const savedColorIdx = saved
     ? AVATAR_COLOR_OPTIONS.findIndex(
@@ -324,7 +321,7 @@ export function ProfileModal() {
                   maxLength={80}
                   value={roleTitle}
                   onChange={(e) => setRoleTitle(e.target.value)}
-                  placeholder="e.g. viewer"
+                  placeholder={willStartAsHost ? 'e.g. Host' : 'e.g. Viewer'}
                   className="mt-1.5 h-10 w-full rounded-xl border border-[#dbe8e5] bg-[#f7faf9] px-3 text-sm font-medium text-[#0e2e33] placeholder:text-[#94a9ac] focus:border-[#0f9d8f] focus:bg-white focus:ring-2 focus:ring-[#0f9d8f]/15 focus:outline-none"
                 />
               </label>
@@ -337,7 +334,7 @@ export function ProfileModal() {
                   Avatar Color
                 </span>
                 <span className="text-[10.5px] text-[#7b9497]">
-                  {isAuditorium ? 'Pick any color' : 'Unique per participant'}
+                  Pick any color
                 </span>
               </div>
               <div className="mt-1.5 flex flex-wrap gap-1.5">
