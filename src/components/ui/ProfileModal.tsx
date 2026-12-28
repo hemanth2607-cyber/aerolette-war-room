@@ -310,7 +310,7 @@ export function ProfileModal() {
                   maxLength={80}
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
-                  placeholder="e.g. Alex Morgan"
+                  placeholder="e.g. Kumar"
                   className="mt-1.5 h-10 w-full rounded-xl border border-[#dbe8e5] bg-[#f7faf9] px-3 text-sm font-medium text-[#0e2e33] placeholder:text-[#94a9ac] focus:border-[#0f9d8f] focus:bg-white focus:ring-2 focus:ring-[#0f9d8f]/15 focus:outline-none"
                 />
               </label>
@@ -324,7 +324,7 @@ export function ProfileModal() {
                   maxLength={80}
                   value={roleTitle}
                   onChange={(e) => setRoleTitle(e.target.value)}
-                  placeholder={isAuditorium ? 'e.g. Attendee' : 'e.g. Product Lead'}
+                  placeholder="e.g. viewer"
                   className="mt-1.5 h-10 w-full rounded-xl border border-[#dbe8e5] bg-[#f7faf9] px-3 text-sm font-medium text-[#0e2e33] placeholder:text-[#94a9ac] focus:border-[#0f9d8f] focus:bg-white focus:ring-2 focus:ring-[#0f9d8f]/15 focus:outline-none"
                 />
               </label>

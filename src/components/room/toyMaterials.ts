@@ -169,7 +169,7 @@ export function createContactShadowTexture(): THREE.CanvasTexture {
 }
 
 /**
- * Crisp laptop screen texture for Hemanth's sky-blue toy laptop.
+ * Crisp laptop screen texture for the sky-blue toy laptop.
  */
 export function createLaptopScreenTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');

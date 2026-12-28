@@ -44,7 +44,7 @@ import { realtimeManager } from './realtime/manager';
 const CHAT_STORAGE_KEY_PREFIX = 'awr:chat:v2:';
 let chatStorageKey = 'awr:chat:v2';
 let activeMeetingPassword = '';
-const PROFILE_STORAGE_KEY = 'awr:profile:v1';
+const PROFILE_STORAGE_KEY = 'awr:profile:v2';
 const NAMETAGS_STORAGE_KEY = 'awr:nametags:v1';
 const LOCAL_MEETINGS_KEY = 'awr:active-meetings:v1';
 
