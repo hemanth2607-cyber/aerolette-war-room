@@ -84,9 +84,10 @@ export class SocketIoAdapter implements RealtimeAdapter {
               isHostClient: ack.isHostClient,
               sessionToken: ack.sessionToken,
             });
+            // Only signal connected AFTER room:join ack succeeds (prevents lost upsert during async password check)
+            onStatus?.('socket', `Live Server (${this.url})`);
           }
         });
-      onStatus?.('socket', `Live Server (${this.url})`);
     });
 
     socket.on('room:event', (event: RealtimeEvent) => {

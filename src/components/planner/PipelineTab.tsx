@@ -266,6 +266,7 @@ export function PipelineTab() {
             <input
               required
               type="text"
+              maxLength={160}
               placeholder="Client / Company"
               value={formCompany}
               onChange={(e) => setFormCompany(e.target.value)}
@@ -273,6 +274,7 @@ export function PipelineTab() {
             />
             <input
               type="text"
+              maxLength={120}
               placeholder="Contact role"
               value={formContact}
               onChange={(e) => setFormContact(e.target.value)}
@@ -280,6 +282,7 @@ export function PipelineTab() {
             />
             <input
               type="text"
+              maxLength={120}
               placeholder="Scope / Deal label"
               value={formValue}
               onChange={(e) => setFormValue(e.target.value)}
@@ -298,6 +301,7 @@ export function PipelineTab() {
             </select>
             <input
               type="text"
+              maxLength={300}
               placeholder="Next action step"
               value={formNextStep}
               onChange={(e) => setFormNextStep(e.target.value)}

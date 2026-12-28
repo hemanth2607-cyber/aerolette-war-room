@@ -21,7 +21,7 @@ Launch either a **10-seat Conference Room** or a **150-seat Townhall Auditorium*
   - **Desktop-only guard:** Mobile devices see a clean incompatibility notice.
 
 - **Unified Smart Board & Live Presenting**
-  - **Board / Deals / Tasks (`src/components/planner/`):** Starts completely clean and empty — add your own agenda, goal cards & checklists, Kanban deals, outreach math calculator, action items, decisions, and JSON/Markdown export & import.
+  - **Board / Deals / Tasks (`src/components/planner/`):** Starts completely clean and empty — add your own agenda, goal cards & checklists, Kanban deals, outreach math calculator, action items, decisions, and JSON/Markdown export & import. Synced via atomic **per-item `planner:op` events** so multiple people in Conference mode can edit simultaneously without overwriting each other.
   - **Upload (`UploadTab.tsx`, `documentRenderer.ts`):** Stream binary files up to **105 MB** directly to temporary server disk storage with HTTP `Range` (`206`) streaming. Supports **PDF** (`pdfjs-dist`), **PPTX** (`jszip` XML slide + embedded image rendering), **TXT/MD** pagination, and images (`PNG/JPG/WEBP/GIF`). Includes synced **Prev / Next (`‹ / ›`)** slide arrows.
   - **Write (`WriteTab.tsx`):** Compose a formatted note (`Dark` / `White` / `Ocean` theme) directly onto the 3D screen.
   - **Present (`screenShareEngine.ts`):** Zoom/Meet-style `getDisplayMedia()` screen/app/tab sharing over a dedicated WebRTC channel (`rtc:screen-signal`) rendered live as a `THREE.VideoTexture` on the 3D Smart Board.
@@ -33,11 +33,11 @@ Launch either a **10-seat Conference Room** or a **150-seat Townhall Auditorium*
   - Collapsible right-side **Chat Drawer** with role tags, timestamps, emoji reactions, **Pin as Decision**, join/leave system notes, and **Roblox-style floating speech bubbles** above avatars' heads in both modes.
 
 - **Security & Session Controls (`server/index.mjs`)**
-  - Socket-bound identity, server-side Auditorium host-only locks on `member:upsert`, `member:patch`, `stage:set`, `planner:replace`, `chat:pin`, `screen:set`, and `screen:page`.
+  - Socket-bound identity, server-side Auditorium host-only locks on `member:upsert`, `member:patch`, `stage:set`, `planner:replace`, `planner:op`, `chat:pin`, `screen:set`, and `screen:page` (including refusing uploads/deletes whenever `hostMemberId` is `null`).
   - Per-join random **`sessionToken`** required for file upload, download, and deletion (`X-Session-Token` or `?token=`).
   - Public `GET /api/meetings/:code` never exposes `screenContent` or file URLs.
   - Server-derived chat `senderName`, `senderRole`, and `kind: 'chat'` to prevent impersonation.
-  - Per-IP HTTP rate limiting, async `scrypt`, 30-minute abandoned room sweeper, CSP headers (`vercel.json` & `server/index.mjs`), and `Cross-Origin-Resource-Policy: cross-origin` for canvas media.
+  - Per-IP rate limiting on room creation, `/verify`, **and** `room:join` password checks, ghost-socket guards after async `scrypt`, 30-minute abandoned room sweeper, host-routed `state:request` (prevents snapshot floods), CSP headers (`vercel.json` & `server/index.mjs`), and `Cross-Origin-Resource-Policy: cross-origin` for canvas media.
 
 ---
 

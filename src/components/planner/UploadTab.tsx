@@ -120,7 +120,7 @@ export function UploadTab() {
           {uploading ? `Uploading to Smart Board… ${progress}%` : 'Click to upload or drag & drop'}
         </p>
         <p className="mt-1 text-xs text-slate-400">
-          PDF, PPTX, PPT, DOC, DOCX, PNG, JPG, WEBP, GIF, TXT, or MD • Max 105 MB
+          PDF, PPTX, PNG, JPG, WEBP, GIF, TXT, or MD • Max 105 MB
         </p>
         {uploading && (
           <div className="mt-4 h-2 w-full max-w-xs overflow-hidden rounded-full bg-[#181c26]">
@@ -133,7 +133,7 @@ export function UploadTab() {
         <input
           ref={inputRef}
           type="file"
-          accept=".pdf,.ppt,.pptx,.doc,.docx,.png,.jpg,.jpeg,.webp,.gif,.txt,.md,image/png,image/jpeg,image/webp,image/gif,application/pdf,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown"
+          accept=".pdf,.pptx,.png,.jpg,.jpeg,.webp,.gif,.txt,.md,image/png,image/jpeg,image/webp,image/gif,application/pdf,application/vnd.openxmlformats-officedocument.presentationml.presentation,text/plain,text/markdown"
           className="hidden"
           onChange={(e) => {
             const f = e.target.files?.[0];

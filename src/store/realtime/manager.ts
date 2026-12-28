@@ -3,7 +3,6 @@ import { LocalBroadcastAdapter } from './localAdapter';
 import { CLIENT_KEY, SocketIoAdapter, type RoomErrorPayload, type RoomJoinMeta } from './socketAdapter';
 
 const CONFIGURED_SIGNALING_URL = import.meta.env.VITE_SIGNALING_URL;
-const FALLBACK_RENDER_URL = 'https://aerolette-war-room-server.onrender.com';
 
 const DEFAULT_SERVER_URL =
   CONFIGURED_SIGNALING_URL ||
@@ -11,7 +10,7 @@ const DEFAULT_SERVER_URL =
     ? window.location.port === '3001'
       ? window.location.origin
       : `${window.location.protocol}//${window.location.hostname}:3001`
-    : FALLBACK_RENDER_URL);
+    : window.location.origin);
 
 export function getBackendOrigin(): string {
   return DEFAULT_SERVER_URL.replace(/\/$/, '');

@@ -1,6 +1,7 @@
 import { realtimeManager } from '../store/realtime/manager';
 import {
   registerLeaveCleanup,
+  registerPresenterBusyHandler,
   registerScreenSignalHandler,
   useRoomStore,
 } from '../store/roomStore';
@@ -45,6 +46,7 @@ class ScreenShareEngine {
     }
     registerScreenSignalHandler((evt) => void this.handleSignal(evt));
     this.unregisterLeave = registerLeaveCleanup(() => this.stopPresenting(false));
+    registerPresenterBusyHandler(() => this.stopPresenting(false));
 
     this.unsubStore = useRoomStore.subscribe((state) => {
       const nextIds = new Set(state.members.filter((m) => m.isOnline).map((m) => m.id));
@@ -71,6 +73,7 @@ class ScreenShareEngine {
   dispose(): void {
     this.unregisterLeave?.();
     this.unregisterLeave = null;
+    registerPresenterBusyHandler(null);
     this.stopPresenting(false);
     this.clearRemoteStream();
     registerScreenSignalHandler(null);

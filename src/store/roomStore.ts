@@ -1557,6 +1557,13 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
         tryServer,
         (err) => {
           if (err.code === 'meeting_not_found' || err.code === 'invalid_code') {
+            leaveCleanupCallbacks.forEach((fn) => {
+              try {
+                fn();
+              } catch {
+                // ignore
+              }
+            });
             realtimeManager.stop();
             try {
               const cleanUrl = new URL(window.location.href);
@@ -1578,6 +1585,13 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
           if (err.code === 'wrong_password') {
             const code = get().meetingCode;
             const name = get().meetingName;
+            leaveCleanupCallbacks.forEach((fn) => {
+              try {
+                fn();
+              } catch {
+                // ignore
+              }
+            });
             realtimeManager.stop();
             activeMeetingPassword = '';
             set({
@@ -1591,6 +1605,11 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
               isProfileModalOpen: false,
             });
             get().pushToast('Incorrect password.', 'warning');
+            return;
+          }
+          if (err.code === 'presenter_busy') {
+            presenterBusyHandler?.();
+            get().pushToast(err.message || 'Someone else is already presenting.', 'warning');
             return;
           }
           if (err.code === 'member_taken') {
@@ -1665,6 +1684,11 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
           if (event.id === selfId || typeof event.id !== 'string') return;
           const safePatch = sanitizeMemberPatch(event.patch, DEFAULT_COSMETICS);
           if (Object.keys(safePatch).length === 0) return;
+          const prevMember = get().members.find((m) => m.id === event.id);
+          const raisedNow =
+            prevMember &&
+            prevMember.handRaisedAt === null &&
+            typeof safePatch.handRaisedAt === 'number';
           set((s) => ({
             members: s.members.map((m) =>
               m.id === event.id
@@ -1672,6 +1696,9 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
                 : m
             ),
           }));
+          if (raisedNow && prevMember) {
+            pushSystemMessageLocal(`${prevMember.name} raised their hand.`, false);
+          }
           break;
         }
         case 'member:remove': {
@@ -1696,6 +1723,9 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
         case 'stage:set': {
           if (event.memberId !== null && typeof event.memberId !== 'string') return;
           const prevSpeaker = get().activeSpeakerId;
+          const nextSpeakerMember = event.memberId
+            ? get().members.find((m) => m.id === event.memberId)
+            : undefined;
           set((s) => ({
             activeSpeakerId: event.memberId,
             members: s.members.map((m) => {
@@ -1729,6 +1759,9 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
               return m;
             }),
           }));
+          if (event.memberId && event.memberId !== prevSpeaker && nextSpeakerMember) {
+            pushSystemMessageLocal(`${nextSpeakerMember.name} took the speaker podium.`, false);
+          }
           break;
         }
         case 'chat:add': {
@@ -1863,6 +1896,10 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
         }
         case 'planner:replace': {
           usePlannerStore.getState().applyRemotePlanner(event.planner);
+          break;
+        }
+        case 'planner:op': {
+          usePlannerStore.getState().applyRemoteOp(event.op);
           break;
         }
         case 'state:request': {
@@ -2039,7 +2076,12 @@ let voiceSignalHandler: ((event: Extract<RealtimeEvent, { type: 'rtc:signal' }>)
 let screenSignalHandler:
   | ((event: Extract<RealtimeEvent, { type: 'rtc:screen-signal' }>) => void)
   | null = null;
+let presenterBusyHandler: (() => void) | null = null;
 const leaveCleanupCallbacks = new Set<() => void>();
+
+export function registerPresenterBusyHandler(handler: (() => void) | null): void {
+  presenterBusyHandler = handler;
+}
 
 export function registerLeaveCleanup(fn: () => void): () => void {
   leaveCleanupCallbacks.add(fn);

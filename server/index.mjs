@@ -171,14 +171,11 @@ const ALLOWED_UPLOAD_MIMES = new Set([
   'image/gif',
   'application/pdf',
   'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-  'application/vnd.ms-powerpoint',
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  'application/msword',
   'text/plain',
   'text/markdown',
   'application/octet-stream',
 ]);
-const ALLOWED_EXT_RE = /\.(png|jpe?g|webp|gif|pdf|pptx?|docx?|txt|md)$/i;
+const ALLOWED_EXT_RE = /\.(png|jpe?g|webp|gif|pdf|pptx|txt|md)$/i;
 const EXT_TO_MIME = {
   png: 'image/png',
   jpg: 'image/jpeg',
@@ -187,9 +184,6 @@ const EXT_TO_MIME = {
   gif: 'image/gif',
   pdf: 'application/pdf',
   pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-  ppt: 'application/vnd.ms-powerpoint',
-  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  doc: 'application/msword',
   txt: 'text/plain',
   md: 'text/markdown',
 };
@@ -327,11 +321,10 @@ app.post('/api/meetings/:code/screen-upload', (req, res) => {
   }
   if (
     meeting.mode === 'auditorium' &&
-    meeting.hostMemberId &&
-    meeting.hostMemberId !== authSocket.data.memberId
+    (!meeting.hostMemberId || meeting.hostMemberId !== authSocket.data.memberId)
   ) {
     req.resume();
-    res.status(403).json({ ok: false, error: 'Only the host can upload files in Auditorium mode.' });
+    res.status(403).json({ ok: false, error: 'Only the active host can upload files in Auditorium mode.' });
     return;
   }
 
@@ -347,7 +340,7 @@ app.post('/api/meetings/:code/screen-upload', (req, res) => {
     req.resume();
     res.status(400).json({
       ok: false,
-      error: 'Supported files: PDF, PPT, PPTX, DOC, DOCX, PNG, JPG, WEBP, GIF, TXT, MD.',
+      error: 'Supported files: PDF, PPTX, PNG, JPG, WEBP, GIF, TXT, MD.',
     });
     return;
   }
@@ -529,10 +522,9 @@ app.delete('/api/meetings/:code/screen-upload', (req, res) => {
   }
   if (
     meeting.mode === 'auditorium' &&
-    meeting.hostMemberId &&
-    meeting.hostMemberId !== authSocket.data.memberId
+    (!meeting.hostMemberId || meeting.hostMemberId !== authSocket.data.memberId)
   ) {
-    res.status(403).json({ ok: false, error: 'Only the host can remove files in Auditorium mode.' });
+    res.status(403).json({ ok: false, error: 'Only the active host can remove files in Auditorium mode.' });
     return;
   }
   clearRoomUploads(meeting);
@@ -584,7 +576,7 @@ const io = new Server(server, {
 const TYPES = new Set([
   'member:upsert', 'member:patch', 'member:remove', 'stage:set', 'chat:add', 'chat:react',
   'chat:pin', 'chat:permission', 'screen:set', 'screen:page', 'typing', 'planner:replace',
-  'state:request', 'state:snapshot', 'sfx:play', 'rtc:signal', 'rtc:screen-signal',
+  'planner:op', 'state:request', 'state:snapshot', 'sfx:play', 'rtc:signal', 'rtc:screen-signal',
 ]);
 const SHARED_FIELDS = new Set(['handRaisedAt']);
 const VALID_SFX = new Set(['clap', 'laugh', 'cricket', 'sadhorn']);
@@ -755,11 +747,22 @@ io.on('connection', (socket) => {
       socket.emit('room:error', { code: 'meeting_not_found', message: 'Meeting does not exist.' });
       return;
     }
-    if (meeting.passwordRecord && !(await matchesPassword(msg?.password, meeting.passwordRecord))) {
-      ack?.({ ok: false, code: 'wrong_password', message: 'Incorrect password.' });
-      socket.emit('room:error', { code: 'wrong_password', message: 'Incorrect password.' });
-      return;
+    if (meeting.passwordRecord) {
+      if (!allowRate(verifyRateMap, ip, 20, 5 * 60 * 1000)) {
+        ack?.({ ok: false, code: 'rate_limited', message: 'Too many password attempts. Please wait a few minutes.' });
+        socket.emit('room:error', { code: 'rate_limited', message: 'Too many password attempts. Please wait a few minutes.' });
+        return;
+      }
+      const okPw = await matchesPassword(msg?.password, meeting.passwordRecord);
+      // Guard against client disconnecting or room being deleted while awaiting scrypt
+      if (!socket.connected || !activeMeetings.has(roomId)) return;
+      if (!okPw) {
+        ack?.({ ok: false, code: 'wrong_password', message: 'Incorrect password.' });
+        socket.emit('room:error', { code: 'wrong_password', message: 'Incorrect password.' });
+        return;
+      }
     }
+    if (!socket.connected || !activeMeetings.has(roomId)) return;
 
     // If this socket is already in the room, just clean its old slot safely before re-registering
     leave();
@@ -1032,6 +1035,9 @@ io.on('connection', (socket) => {
       if (meeting.mode === 'auditorium' && meeting.hostMemberId !== memberId) return;
       if (!isBasicPlanner(event.planner)) return;
       event.planner = { ...event.planner, updatedAt: now };
+    } else if (event.type === 'planner:op') {
+      if (meeting.mode === 'auditorium' && meeting.hostMemberId !== memberId) return;
+      if (!isObj(event.op) || typeof event.op.kind !== 'string') return;
     } else if (event.type === 'sfx:play') {
       if (!VALID_SFX.has(event.sfx) || now - lastSfxAt < SFX_COOLDOWN_MS) return;
       lastSfxAt = now;
@@ -1040,6 +1046,16 @@ io.on('connection', (socket) => {
     if (event.type === 'rtc:signal' || event.type === 'rtc:screen-signal') {
       if (event.signal?.fromId !== memberId || !isNonEmptyStr(event.signal?.toId, 80)) return;
       holderOf(roomId, event.signal.toId)?.emit('room:event', event);
+    } else if (event.type === 'state:request') {
+      // Snapshot flood fix: route state:request only to the host (or first other member), not all 150 viewers
+      const targetSocket =
+        (meeting.hostMemberId && meeting.hostMemberId !== memberId
+          ? holderOf(roomId, meeting.hostMemberId)
+          : undefined) ||
+        [...(rooms.get(roomId) ?? [])]
+          .map((id) => io.sockets.sockets.get(id))
+          .find((s) => s && s !== socket && isNonEmptyStr(s.data.memberId, 80));
+      targetSocket?.emit('room:event', event);
     } else if (event.type === 'state:snapshot') {
       if (!isNonEmptyStr(event.targetId, 80)) return;
       if (!Array.isArray(event.members) || !Array.isArray(event.messages) || !isBasicPlanner(event.planner)) return;

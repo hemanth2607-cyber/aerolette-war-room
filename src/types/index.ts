@@ -234,6 +234,26 @@ export interface ObstacleCircle {
 
 export type RoomObstacle = ObstacleBox | ObstacleCircle;
 
+export type PlannerOp =
+  | { kind: 'agenda'; agenda: string; by: string }
+  | { kind: 'phase:add'; phase: RoadmapPhase; by: string }
+  | { kind: 'phase:update'; phaseId: string; patch: Partial<Omit<RoadmapPhase, 'id' | 'gates'>>; by: string }
+  | { kind: 'phase:delete'; phaseId: string; by: string }
+  | { kind: 'gate:add'; phaseId: string; gate: PhaseGate; by: string }
+  | { kind: 'gate:toggle'; phaseId: string; gateId: string; by: string }
+  | { kind: 'gate:update'; phaseId: string; gateId: string; patch: { label?: string; metric?: string }; by: string }
+  | { kind: 'gate:remove'; phaseId: string; gateId: string; by: string }
+  | { kind: 'pipe:add'; card: PipelineCard; by: string }
+  | { kind: 'pipe:update'; cardId: string; patch: Partial<Omit<PipelineCard, 'id'>>; by: string }
+  | { kind: 'pipe:delete'; cardId: string; by: string }
+  | { kind: 'math'; patch: Partial<OutreachMath>; by: string }
+  | { kind: 'task:add'; task: TeamTask; by: string }
+  | { kind: 'task:update'; taskId: string; patch: Partial<Omit<TeamTask, 'id' | 'createdAt'>>; by: string }
+  | { kind: 'task:toggle'; taskId: string; by: string }
+  | { kind: 'task:delete'; taskId: string; by: string }
+  | { kind: 'decision:add'; decision: DecisionEntry }
+  | { kind: 'decision:delete'; decisionId: string; by: string };
+
 export type RealtimeEvent =
   | { type: 'member:upsert'; member: RoomMember }
   | { type: 'member:patch'; id: string; patch: Partial<RoomMember> }
@@ -244,6 +264,7 @@ export type RealtimeEvent =
   | { type: 'chat:pin'; messageId: string; decision: DecisionEntry }
   | { type: 'typing'; userId: string; userName: string; isTyping: boolean }
   | { type: 'planner:replace'; planner: PlannerStateData }
+  | { type: 'planner:op'; op: PlannerOp }
   | { type: 'state:request'; fromId: string }
   | {
       type: 'state:snapshot';

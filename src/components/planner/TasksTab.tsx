@@ -77,6 +77,7 @@ export function TasksTab() {
         <form onSubmit={handleAddTask} className="mt-3 space-y-2 rounded-xl bg-[#202432] p-2.5">
           <input
             type="text"
+            maxLength={300}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             placeholder="Add a team action item…"
@@ -105,6 +106,7 @@ export function TasksTab() {
             </select>
             <input
               type="text"
+              maxLength={80}
               value={dueLabel}
               onChange={(e) => setDueLabel(e.target.value)}
               placeholder="Due"
@@ -150,6 +152,7 @@ export function TasksTab() {
               <div className="min-w-0 flex-1">
                 <input
                   type="text"
+                  maxLength={300}
                   value={task.title}
                   onChange={(e) =>
                     usePlannerStore
@@ -230,6 +233,7 @@ export function TasksTab() {
         <form onSubmit={handleAddDecision} className="mt-3 flex gap-2">
           <input
             type="text"
+            maxLength={2000}
             value={decisionText}
             onChange={(e) => setDecisionText(e.target.value)}
             placeholder="Record a new decision directly…"
